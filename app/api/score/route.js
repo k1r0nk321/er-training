@@ -41,7 +41,11 @@ export async function POST(req) {
                                                                     ],
                     });
 
-                    const text = message.content?.[0]?.text || '';
+                    // claude-sonnet-5-5はデフォルトでthinkingが有効で、
+                    // content[0]がthinkingブロックになることがあるため、
+                    // type:'text'のブロックを明示的に探す。
+                    const textBlock = (message.content || []).find(b => b.type === 'text');
+                    const text = textBlock?.text || '';
 
                     console.error('score diag:', JSON.stringify({
                                     stop_reason: message.stop_reason,
