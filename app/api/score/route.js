@@ -35,11 +35,15 @@ export async function POST(req) {
 
                     const message = await client.messages.create({
                                             model: 'claude-sonnet-5-5',
-                                            max_tokens: 2048,
+                                            max_tokens: 4096,
                                             messages: [
                                                         { role: 'user', content: prompt }
                                                                     ],
                     });
+
+                    if (message.stop_reason === 'max_tokens') {
+                                    console.error('Anthropic response truncated: stop_reason=max_tokens');
+                    }
 
                     const text = message.content?.[0]?.text || '';
                                     return Response.json({ text, content: text });
