@@ -41,11 +41,29 @@ export async function POST(req) {
                                                                     ],
                     });
 
-                    if (message.stop_reason === 'max_tokens') {
-                                    console.error('Anthropic response truncated: stop_reason=max_tokens');
+                    const text = message.content?.[0]?.text || '';
+
+                    console.error('score diag:', JSON.stringify({
+                                    stop_reason: message.stop_reason,
+                                    stop_details: message.stop_details,
+                                    content_types: (message.content || []).map(b => b.type),
+                                    text_length: text.length,
+                                    usage: message.usage,
+                    }));
+
+                    if (message.stop_reason === 'refusal') {
+                                    return Response.json(
+                                                { error: 'AIが安全上の理由でこの内容への回答を拒否しました。内容を少し変えて再度お試しください。' },
+                                                { status: 422 }
+                                    );
+                    }
+                    if (!text) {
+                                    return Response.json(
+                                                { error: 'AIから有効な応答が得られませんでした。もう一度お試しください。' },
+                                                { status: 502 }
+                                    );
                     }
 
-                    const text = message.content?.[0]?.text || '';
                                     return Response.json({ text, content: text });
                 } catch (error) {
                                     console.error('Anthropic API error:', error);
