@@ -482,8 +482,9 @@ ${finalDiagnosis}
         });
         fetchPrevResults();
       }
-    } catch {
-      alert('採点に失敗しました。もう一度お試しください。');
+    } catch (err) {
+      console.error('採点エラー:', err);
+      alert('採点に失敗しました。もう一度お試しください。\n[詳細] ' + (err?.message || String(err)));
     }
     setScoringLoading(false);
   };
