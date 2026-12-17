@@ -461,6 +461,9 @@ ${finalDiagnosis}
     try {
       const response = await authedFetch('/api/score', { prompt });
       const data = await response.json();
+      if (!response.ok || data.error) {
+        throw new Error(data.error || `採点に失敗しました（status ${response.status}）`);
+      }
       const text = (data.text || data.content || '').replace(/```json|```/g, '').trim();
       const parsed = JSON.parse(text);
       parsed.passed = (parsed.score >= 80);
@@ -484,7 +487,7 @@ ${finalDiagnosis}
       }
     } catch (err) {
       console.error('採点エラー:', err);
-      alert('採点に失敗しました。もう一度お試しください。\n[詳細] ' + (err?.message || String(err)));
+      alert(err?.message || '採点に失敗しました。もう一度お試しください。');
     }
     setScoringLoading(false);
   };
