@@ -33,3 +33,12 @@ textarea::placeholder {
 button {
   font-family: inherit;
 }
+
+/* ===== 身体診察パネル：身体図とタップ領域 ===== */
+.pe-body svg { max-height: 100%; max-width: 100%; width: 100%; height: 100%; overflow: hidden; }
+.pe-body .hot { cursor: pointer; outline: none; }
+.pe-body svg .hot rect { fill: #87d5c6; fill-opacity: .11; stroke: #408c82; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.pe-body svg .hot:hover rect,
+.pe-body svg .hot:focus rect,
+.pe-body svg .hot.sel rect { fill: #75c7b4; fill-opacity: .39; stroke: #17776e; stroke-width: 2; stroke-dasharray: none; }
+.pe-body .hot text { fill: #235f5b; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
