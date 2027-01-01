@@ -3,6 +3,7 @@ export function bodyArt(state, regionFor) {
  if(state.root!=='咽喉頭'){
   const ps=state.pose;
   if(ps==='SIT')return sitArt(state,regionFor);
+  if(ps==='STAND')return standArt(state,regionFor);
   if(ps==='SUP'||ps==='PRONE')return lieArt(state,regionFor);
   if(OVERVIEW[ps])return state.root?(ps==='LEAN'?sitArt(state,regionFor):lieArt(state,regionFor)):overviewArt(state,regionFor);
  }
@@ -356,4 +357,108 @@ function lieArt(state, regionFor) {
     circle('鼠径部', 190, 430, 15, imgL, '鼠径'); circle('鼠径部', 250, 430, 15, imgR, '鼠径');
   }
   return figSvg(back ? 'prone' : 'supine', 444, 888, vb, spots, state, regionFor, zoom, root === '頭部' ? 0.04 : 0.052, '患者身体図 臥位 ' + (back ? '背面' : '前面'));
+}
+
+// 立位：イラスト画像（stand-front / stand-back、400×887、中心線 x=200）
+function standArt(state, regionFor) {
+  const back = state.view === 'back', root = state.root, zoom = !!root;
+  const { spots, hot, circle } = spotKit();
+  const imgL = back ? 'L' : 'R', imgR = back ? 'R' : 'L';
+  const pair = fn => { fn(v => v, imgL); fn(v => 400 - v, imgR); };
+  let vb = '0 0 400 887';
+  if (!zoom) {
+    circle('頭部', 200, 95, 74);
+    if (!back) hot('咽喉頭', 176, 128, 48, 26);
+    hot('頸部', 170, 162, 60, 36);
+    hot('胸部', 110, 206, 180, 112);
+    if (back) hot('腰背部', 128, 322, 144, 84); else hot('腹部', 128, 320, 144, 86);
+    hot('骨盤・会陰', 120, 408, 160, back ? 122 : 100);
+    hot('上肢', 56, 206, 58, 330, imgL); hot('上肢', 286, 206, 58, 330, imgR);
+    hot('下肢', 112, back ? 534 : 512, 86, back ? 340 : 360, imgL); hot('下肢', 202, back ? 534 : 512, 86, back ? 340 : 360, imgR);
+  } else if (root === '頭部') {
+    vb = '100 5 200 190';
+    if (back) {
+      circle('頭皮', 200, 85, 54, 'N', '頭皮');
+      circle('乳様突起', 150, 140, 11, imgL); circle('乳様突起', 250, 140, 11, imgR);
+    } else {
+      circle('頭皮', 200, 44, 24);
+      hot('前額', 166, 66, 68, 24, 'N', '前額');
+      circle('眼球', 178, 103, 13, imgL, '眼'); circle('眼球', 222, 103, 13, imgR, '眼');
+      circle('瞳孔', 178, 103, 5, imgL); circle('瞳孔', 222, 103, 5, imgR);
+      circle('耳介', 144, 112, 12, imgL, '耳'); circle('耳介', 256, 112, 12, imgR, '耳');
+      circle('鼻', 200, 125, 10, 'N', '鼻');
+      hot('顔面', 166, 137, 68, 26, 'N', '顔面');
+    }
+  } else if (root === '頸部') {
+    vb = '125 148 150 82';
+    if (back) {
+      hot('後頸部', 170, 156, 60, 44, 'N', '後頸部');
+      circle('頸椎', 200, 186, 10, 'N', '頸椎');
+    } else {
+      circle('頸部リンパ節', 176, 178, 11, imgL, 'リンパ節'); circle('頸部リンパ節', 224, 178, 11, imgR, 'リンパ節');
+      circle('気管', 200, 178, 6);
+      circle('頸動脈', 187, 191, 6, imgL); circle('頸動脈', 213, 191, 6, imgR);
+      circle('甲状腺', 200, 200, 10, 'N', '甲状腺');
+    }
+  } else if (root === '胸部') {
+    vb = '60 190 280 170';
+    if (back) {
+      hot('背側胸郭', 104, 208, 192, 142);
+      ['上部', '肩甲間部', '下部', '最下部'].forEach((n, i) => {
+        const x = i === 1 ? 172 : 156, y = [228, 262, 298, 330][i];
+        circle('背側肺野：' + n, x, y, 12, imgL); circle('背側肺野：' + n, 400 - x, y, 12, imgR);
+      });
+    } else {
+      ['上部', '中部', '下部', '側胸部'].forEach((n, i) => {
+        const x = i === 3 ? 120 : 150, y = [228, 258, 288, 302][i];
+        circle('前側肺野：' + n, x, y, 12, imgL); circle('前側肺野：' + n, 400 - x, y, 12, imgR);
+      });
+      circle('大動脈弁領域', 186, 236, 9, 'N', 'A');
+      circle('肺動脈弁領域', 214, 236, 9, 'N', 'P');
+      circle('Erb領域', 214, 258, 8, 'N', 'E');
+      circle('三尖弁領域', 206, 284, 9, 'N', 'T');
+      circle('僧帽弁領域', 240, 298, 10, 'N', 'M');
+    }
+  } else if (root === '腹部') {
+    vb = '100 298 200 132';
+    if (back) {
+      circle('肋骨脊柱角', 168, 368, 18, imgL, 'CVA'); circle('肋骨脊柱角', 232, 368, 18, imgR, 'CVA');
+    } else {
+      const names = ['右季肋部', '心窩部', '左季肋部', '右側腹部', '臍周囲', '左側腹部', '右下腹部', '下腹部正中', '左下腹部'];
+      const short = ['右季肋', '心窩', '左季肋', '右側腹', '臍周囲', '左側腹', '右下腹', '下腹部', '左下腹'];
+      for (let i = 0; i < 9; i++) hot('腹部9区：' + names[i], 134 + (i % 3) * 44, 318 + Math.floor(i / 3) * 29, 43, 28, i % 3 === 0 ? 'R' : i % 3 === 2 ? 'L' : 'N', short[i], 4);
+      circle('McBurney点', 160, 392, 5, 'R');
+    }
+  } else if (root === '腰背部') {
+    vb = '90 195 220 230';
+    hot('脊柱', 191, 210, 18, 140, 'N', '脊柱');
+    circle('肋骨脊柱角', 168, 368, 17, imgL, 'CVA'); circle('肋骨脊柱角', 232, 368, 17, imgR, 'CVA');
+    hot('腰椎', 184, 356, 32, 50, 'N', '腰椎');
+  } else if (root === '上肢') {
+    vb = '20 190 360 370';
+    pair((X, s) => {
+      const r = (name, x1, y, w, h, label) => hot(name, Math.min(X(x1), X(x1 + w)), y, w, h, s, label);
+      circle('肩関節', X(100), 226, 18, s, '肩');
+      r('上腕', 78, 248, 38, 86, '上腕');
+      circle('肘関節', X(90), 350, 16, s, '肘');
+      r('前腕', 62, 368, 40, 86, '前腕');
+      circle('手関節', X(70), 470, 14, s, '手関節');
+      circle('手指', X(68), 508, 18, s, '手指');
+    });
+  } else if (root === '下肢') {
+    vb = '70 440 260 447';
+    pair((X, s) => {
+      const r = (name, x1, y, w, h, label) => hot(name, Math.min(X(x1), X(x1 + w)), y, w, h, s, label);
+      circle('股関節', X(160), 470, 18, s, '股');
+      r('大腿', 122, 536, 70, 86, '大腿');
+      circle('膝関節', X(152), back ? 650 : 642, 17, s, '膝');
+      r('下腿', 126, 672, 56, 128, '下腿');
+      circle('足関節', X(back ? 146 : 150), 818, 13, s, '足首');
+      circle('踵', X(back ? 140 : 144), 854, 14, s, '踵');
+    });
+  } else if (root === '骨盤・会陰') {
+    vb = '100 390 200 140';
+    circle('鼠径部', 166, 458, 17, imgL, '鼠径'); circle('鼠径部', 234, 458, 17, imgR, '鼠径');
+  }
+  return figSvg(back ? 'stand-back' : 'stand-front', 400, 887, vb, spots, state, regionFor, zoom, root === '頭部' ? 0.04 : 0.052, '患者身体図 立位 ' + (back ? '背面' : '前面'));
 }
