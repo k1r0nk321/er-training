@@ -15,6 +15,8 @@ const ALIAS_REGIONS = new Set(master.points.map(p => p.matchRegionId).filter(x =
 const ROOTS = ['頭部', '咽喉頭', '頸部', '胸部', '腹部', '上肢', '腰背部', '下肢', '骨盤・会陰'];
 const PINNED_TOOLS = ['eye', 'hand', 'fist', 'steth', 'move', 'special', 'light', 'finger', 'pin', 'muscle', 'hammer', 'fork'];
 const PINNED_TOOLS_STAND = ['eye', 'hand', 'walk', 'heel', 'balance', 'rise', 'move', 'muscle', 'special', 'timer', 'bp', 'measure'];
+// 全身表示は体位のイラスト、部位の拡大表示は正面・背面の基準図に切り替える体位
+const REFERENCE_POSES = new Set(['SEMI', 'LLD', 'RLD', 'LITH', 'HEADHANG', 'LEAN']);
 const SIDE_LABEL = { R: '右', L: '左', BOTH: '両側', N: '' };
 const STATUS_LABEL = { contraindicated: '禁忌', unable: '評価不能' };
 
@@ -133,7 +135,9 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
     if (p === 'STAND') {
       setRoot(null); setRegion('BODY'); setTool(null); setSide('N'); setShowAll(false); setView('front');
     }
+    // 腹臥位は背面、それ以外の体位に変えたときは前面から始める
     if (p === 'PRONE') setView('back');
+    else if (p !== 'STAND' && root !== '腰背部') setView('front');
   };
 
   const bodySvg = useMemo(
@@ -169,7 +173,9 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
     const sentSide = e.side === 'E' ? examSide : e.side === 'BOTH' ? 'BOTH' : 'N';
     const regionId = POINTS.has(current.id) && keys.has(e.op) ? current.id : null;
     const poss = e.positions.includes('ANY') ? [pose] : e.positions;
-    const usedPose = poss.includes(pose) ? pose : poss[0];
+    // 体位を変える必要があるときは、なるべく今と同じ系統（臥位・座位・立位）の体位を選ぶ
+    const sameGroup = poss.find(x => POSITIONS.get(x)?.tab === POSITIONS.get(pose)?.tab);
+    const usedPose = poss.includes(pose) ? pose : (sameGroup || poss[0]);
 
     setPerformingId(e.id);
     setErrorMsg('');
@@ -252,7 +258,7 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
       <div className="grid grid-cols-2 gap-2 h-[300px]">
         <div className="flex flex-col min-h-0 rounded-lg border border-teal-100 bg-gradient-to-br from-teal-50/60 to-gray-50">
           <div className="flex items-center justify-between px-2 pt-1 text-[10px] text-gray-500">
-            <span className="truncate" title="左右は患者から見た向き">{root || '全身'}<span className="hidden sm:inline">（左右は患者基準）</span></span>
+            <span className="truncate" title="左右は患者から見た向き">{root || '全身'}{root && REFERENCE_POSES.has(pose) ? '（基準図）' : ''}<span className="hidden sm:inline">（左右は患者基準）</span></span>
             {root && <button type="button" onClick={() => chooseRegion('BODY')} className="text-teal-700 font-bold underline flex-shrink-0 whitespace-nowrap">全身へ</button>}
           </div>
           <div className="pe-body flex-1 min-h-0 flex items-center justify-center px-1 overflow-hidden"
