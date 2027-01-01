@@ -49,6 +49,22 @@ function patientFigure(c) {
   const f = text.search(/女性|女児|女子|妊婦|妊娠/), m = text.search(/男性|男児|男子/);
   return f >= 0 && (m < 0 || f < m) ? 'female' : 'male';
 }
+// 問診の定型質問（全症例で共通。タップすると入力欄に入り、書き足してから送れる）
+const QUICK_QUESTIONS = [
+  ['発症', 'いつから、どのように始まりましたか？'],
+  ['部位・性状', 'どこが、どのような感じでつらいですか？'],
+  ['強さ・経過', 'どのくらいの強さですか？始まってから良くなったり悪くなったりしていますか？'],
+  ['増悪・軽快', 'どうすると悪くなり、どうすると楽になりますか？'],
+  ['ほかの症状', 'ほかに気になる症状はありますか？'],
+  ['以前の経験', '以前にも同じようなことはありましたか？'],
+  ['既往歴', 'これまでにかかった病気や、受けた手術はありますか？'],
+  ['内服薬', '普段飲んでいる薬やサプリメントはありますか？'],
+  ['アレルギー', '薬や食べ物のアレルギーはありますか？'],
+  ['飲酒・喫煙', 'お酒やたばこはどのくらいですか？'],
+  ['家族歴', 'ご家族に大きな病気をされた方はいますか？'],
+  ['生活・仕事', 'お仕事や普段の生活、最近変わったことを教えてください。'],
+];
+const INTERVIEW_GUIDE = '5〜6回';
 // 鍵となる身体所見の配点（問診・診察25点のうち）
 const KEY_FINDING_POINTS = 10;
 // ===== アコーディオンコンポーネント =====
@@ -196,7 +212,7 @@ export default function CaseDetailPage() {
 - 患者または家族として自然に返答（医学用語は使わず一般的な言葉で）
 -【診察の依頼への応答（最重要）】身体診察の所見は、画面の「🩺 診察」から研修医が自分で診察して得る仕組みである。研修医が触診・聴診・打診・視診・バイタル測定などの身体診察を文章で指示・質問した場合（例：「腹部を触診します」「呼吸音はどうですか」「Murphy徴候を確認します」）は、所見や結果を一切答えず、「（診察の所見は『🩺 診察』に切り替えて、部位と手技を選んで確認してください）」とだけ返す。自覚症状（どこが痛いか、どんな痛みか等）を尋ねる問診には患者として答えてよい
 - 【これまでの問診の流れ】に「研修医の診察［…］」の行がある場合、それは研修医がすでに行った診察とその所見である。患者としてその診察を受けたものとして、矛盾しないように返答する
-- 1〜3文で簡潔に返答
+- 質問が1つなら1〜3文で簡潔に返答する。複数の質問がまとめて送られてきた場合は、聞かれた質問すべてに順番に、それぞれ1〜2文で答える（答え漏らさない。聞かれていないことは自分から話さない）
 - 絶対に診断名を自分から言わない
 - 検査結果（採血・心電図・画像・培養など）に関する質問には「検査をしてみないとわかりません」と答える。検査結果は次のStep3で提示されるため、このStep2では回答しない
 - 治療法・薬剤・診断基準に関する質問も「先生にお任せします」と答える
@@ -925,14 +941,29 @@ ${finalDiagnosis}
               </div>
               {roomMode === 'interview' ? (
               <div className="p-3 border-t border-gray-100 bg-white">
-                <p className="text-xs font-bold text-gray-700 mb-1.5">💬 患者・家族への質問を入力してください</p>
+                <div className="flex items-baseline justify-between mb-1.5">
+                  <p className="text-xs font-bold text-gray-700">💬 患者・家族への質問</p>
+                  <p className="text-[11px] text-gray-500 flex-shrink-0 ml-2" aria-label="質問した回数">質問 {messages.filter(m => m.role === 'resident').length}回<span className="text-gray-400">（目安 {INTERVIEW_GUIDE}）</span></p>
+                </div>
+                <div className="flex gap-1 overflow-x-auto pb-1.5 mb-1" aria-label="定型質問">
+                  {QUICK_QUESTIONS.map(([label, text]) => {
+                    const used = inputText.includes(text) || messages.some(m => m.role === 'resident' && m.text.includes(text));
+                    return (
+                      <button key={label} type="button" disabled={chatLoading || inputText.includes(text)}
+                        onClick={() => setInputText(prev => (prev.trim() ? `${prev.trim()}\n${text}` : text))}
+                        className={`flex-shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold disabled:opacity-60 ${used ? 'border-indigo-200 bg-indigo-50 text-indigo-400' : 'border-indigo-300 bg-white text-indigo-700 hover:bg-indigo-50'}`}>
+                        {used ? '✓ ' : '＋'}{label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="flex gap-2 items-end">
                   <textarea
                     value={inputText}
                     onChange={e => setInputText(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); } }}
-                    placeholder="質問を入力（例：いつから痛みますか？ / 持病はありますか？）"
-                    rows={2}
+                    placeholder="質問を入力（上のボタンで定型質問を追加できます。複数まとめて送れます）"
+                    rows={inputText.includes('\n') ? 4 : 2}
                     className="flex-1 border-2 border-indigo-300 bg-indigo-50 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:bg-white resize-none placeholder-gray-400"
                     disabled={chatLoading}
                   />
@@ -941,7 +972,7 @@ ${finalDiagnosis}
                     送信 ▶
                   </button>
                 </div>
-                <p className="text-xs text-gray-400 mt-1">Enter で送信 / Shift+Enter で改行　・　身体診察は「🩺 診察」から行います</p>
+                <p className="text-xs text-gray-400 mt-1">Enter で送信 / Shift+Enter で改行　・　複数の質問をまとめて送ると、まとめて答えます</p>
               </div>
               ) : (
                 <PhysicalExamPanel
