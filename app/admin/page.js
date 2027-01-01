@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import examNames from '../lib/exam-names.json';
 import { EXAM_CLASS, SYSTEM_BY_ID } from '../lib/physical-exam/tiers';
 import { QUICK_QUESTIONS } from '../lib/quick-questions';
+import { EXAM_LIST } from '../lib/test-list';
 
 const ADMIN_EMAIL = 'nakamae@mub.biglobe.ne.jp';
 
@@ -49,6 +50,7 @@ export default function AdminPage() {
   const [findingStats, setFindingStats] = useState(null);
   const [findingExporting, setFindingExporting] = useState(false);
   const [answerExporting, setAnswerExporting] = useState(false);
+  const [testExporting, setTestExporting] = useState(false);
 
   const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '', important: false });
   const [postingAnnounce, setPostingAnnounce] = useState(false);
@@ -302,6 +304,49 @@ export default function AdminPage() {
       alert(e?.message || '出力に失敗しました');
     }
     setAnswerExporting(false);
+  };
+  // 登録済みの検査結果をExcel用CSVで出力
+  const exportTestsCsv = async () => {
+    setTestExporting(true);
+    try {
+      const rows = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from('case_test_results').select('*').order('id').range(from, from + 999);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      const { data: caseRows, error } = await supabase.from('cases').select('id, case_number, title, answer_diagnosis, initial_labs');
+      if (error) throw error;
+      const caseMap = Object.fromEntries((caseRows || []).map(c => [c.id, c]));
+      const order = new Map(EXAM_LIST.map((e, i) => [e.id, i]));
+      const labelOf = new Map(EXAM_LIST.map(e => [e.id, e.label]));
+      const header = ['症例番号', '症例タイトル', '診断', '検査', '登録済みの結果', '根拠', '確認状態', '症例に設定済みの検査所見（原文）', '行ID'];
+      const sorted = [...rows].sort((a, b) =>
+        (Number(caseMap[a.case_id]?.case_number) || 0) - (Number(caseMap[b.case_id]?.case_number) || 0)
+        || (order.get(a.test_id) ?? 99) - (order.get(b.test_id) ?? 99));
+      const lines = sorted.map(r => {
+        const c = caseMap[r.case_id] || {};
+        return [
+          c.case_number || '', c.title || '', c.answer_diagnosis || '',
+          labelOf.get(r.test_id) || r.test_id, r.result_text || '',
+          { case_text: '症例記載', generated: '診断から作成', normal: '異常なし' }[r.basis] || r.basis,
+          { approved: '許可', pending: '未確認', rejected: '却下' }[r.review_status] || r.review_status,
+          c.initial_labs || '', r.id,
+        ];
+      });
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + [header, ...lines].map(l => l.map(esc).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `検査結果一覧_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e?.message || '出力に失敗しました');
+    }
+    setTestExporting(false);
   };
   const fetchAll = async () => {
     setLoadingData(true);
@@ -1106,6 +1151,14 @@ export default function AdminPage() {
               <button onClick={exportAnswersCsv} disabled={answerExporting}
                 className="bg-indigo-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-indigo-700 disabled:opacity-40 transition">
                 {answerExporting ? '出力中...' : '📥 問診の答えのCSVをダウンロード'}
+              </button>
+            </div>
+            <div className="pt-4 border-t border-gray-200">
+              <h3 className="font-bold text-gray-700 mb-1">🧪 検査結果（選択式の14項目）</h3>
+              <p className="text-sm text-gray-500 mb-3">Step 3 で選べる検査に対して、症例ごとに登録してある結果の一覧です。登録済みの検査は、AIを使わずにこの結果を表示します。</p>
+              <button onClick={exportTestsCsv} disabled={testExporting}
+                className="bg-sky-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-sky-700 disabled:opacity-40 transition">
+                {testExporting ? '出力中...' : '📥 検査結果のCSVをダウンロード'}
               </button>
             </div>
           </div>

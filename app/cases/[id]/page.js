@@ -4,27 +4,12 @@ import { useRouter, useParams } from 'next/navigation';
 import { useAuth } from '../../lib/auth-context';
 import { supabase } from '../../lib/supabase';
 import { authedFetch } from '../../lib/authed-fetch';
+import { EXAM_LIST } from '../../lib/test-list';
 import { QUICK_QUESTIONS, QUICK_KEY_BY_TEXT, QUICK_LABEL_BY_KEY } from '../../lib/quick-questions';
 import PhysicalExamPanel from './PhysicalExamPanel';
 // フェーズ定義
 // 'info' → 'interview'（問診＋鑑別診断） → 'workup' → 'diagnosis' → 'result'
 // 検査リスト定義
-const EXAM_LIST = [
-  { id: 'blood_gas', label: '血液ガス', category: '血液' },
-  { id: 'blood_test', label: '一般採血', category: '血液' },
-  { id: 'urinalysis', label: '検尿', category: '血液' },
-  { id: 'ecg', label: '心電図', category: '生理' },
-  { id: 'chest_xray', label: '胸部X線', category: '画像' },
-  { id: 'abdominal_xray', label: '腹部X線', category: '画像' },
-  { id: 'echo_cardiac', label: '心エコー', category: '画像' },
-  { id: 'echo_abdominal', label: '腹部エコー', category: '画像' },
-  { id: 'ct_head', label: '頭部単純CT', category: 'CT' },
-  { id: 'ct_chest', label: '胸部単純CT', category: 'CT' },
-  { id: 'ct_chest_contrast', label: '胸部造影CT', category: 'CT' },
-  { id: 'ct_abdomen', label: '腹部単純CT', category: 'CT' },
-  { id: 'ct_abdomen_contrast', label: '腹部造影CT', category: 'CT' },
-  { id: 'mri_head', label: '頭部MRI', category: 'MRI' },
-];
 const EXAM_CATEGORIES = ['血液', '生理', '画像', 'CT', 'MRI'];
 // AIが検査結果を生成するときのプロカルシトニン（PCT）の値の決め方（指導医の指定による）
 const PCT_RULE = `- 【プロカルシトニン（PCT）の値の決め方（厳守）】症例に設定済みの検査所見にPCTの値があればそれを使う。なければ診断に応じて次の範囲で生成する
@@ -338,6 +323,39 @@ ${conversationHistory}
     }
     setExamLoading(true);
     setOtherExamResult('');
+    // 選択式の検査は、登録済みの結果があればAIを使わずに表示する
+    let registered = {};
+    const ids = newExamsToRun.map(label => EXAM_LIST.find(e => e.label === label)?.id).filter(Boolean);
+    if (ids.length > 0) {
+      try {
+        const res = await authedFetch('/api/tests', { caseId, testIds: ids });
+        const data = await res.json();
+        if (res.ok && data.results) {
+          registered = Object.fromEntries(Object.entries(data.results)
+            .map(([id, text]) => [EXAM_LIST.find(e => e.id === id)?.label, text]).filter(([label]) => label));
+        }
+      } catch (e) {
+        console.warn('登録済みの検査結果の取得に失敗:', e);
+      }
+    }
+    const knownResults = { ...examResults, ...registered };
+    const aiExams = newExamsToRun.filter(e => !registered[e]);
+    const finish = results => {
+      setExamResults(results);
+      setExamDone(true);
+      // ===== 採点用スナップショットを保存 =====
+      setScoreSnapshot({
+        differentials: [...differentials],
+        messages: [...messages],
+        examLabels: [...selectedExamLabels, otherExam ? otherExam : null].filter(Boolean),
+        examResults: results,
+      });
+    };
+    if (aiExams.length === 0) {
+      finish(knownResults);
+      setExamLoading(false);
+      return;
+    }
     const prompt = `あなたは救急ERの指導医です。以下の症例に対して、研修医が選択した検査の結果を生成してください。
 【症例】
 タイトル：${caseData.title}
@@ -347,7 +365,7 @@ ${conversationHistory}
 正解の診断：${caseData.answer_diagnosis || ''}
 症例に設定済みの検査所見：${caseData.initial_labs || '（なし）'}
 【研修医が選択した検査】
-${newExamsToRun.map((e, i) => `${i + 1}. ${e}`).join('\n')}
+${aiExams.map((e, i) => `${i + 1}. ${e}`).join('\n')}
 以下のルール：
 - 症例の診断（${caseData.answer_diagnosis}）に関連する検査は、その疾患に特徴的な所見・数値を生成する
 - 症例と直接関係のない検査は「異常なし」と返す
@@ -358,8 +376,8 @@ ${newExamsToRun.map((e, i) => `${i + 1}. ${e}`).join('\n')}
 - 鑑別診断が未入力の場合は採血結果は一般採血結果のみ生成する
 - 【重要：整合性の確保】すでに生成済みの検査結果がある場合は、その数値・所見と矛盾しない結果を生成すること。例えばHbが10.0 g/dLと生成済みなら新たな検査でもHbは同じ値にする
 【すでに生成済みの検査結果（これらと矛盾しない結果を生成すること）】
-${Object.keys(examResults).length > 0
-  ? Object.entries(examResults).map(([k, v]) => `${k}：${v}`).join('\n')
+${Object.keys(knownResults).length > 0
+  ? Object.entries(knownResults).map(([k, v]) => `${k}：${v}`).join('\n')
   : '（なし）'}
 ${PCT_RULE}
 - 検査結果は数値・所見のみを記載する（解釈・指導コメント・「示唆する」などの解釈的な表現は一切含めない）
@@ -387,20 +405,14 @@ ${PCT_RULE}
       try {
         parsed = JSON.parse(raw);
       } catch {
-        const firstExam = newExamsToRun[0] || '検査結果';
+        const firstExam = aiExams[0] || '検査結果';
         parsed = { results: { [firstExam]: raw.substring(0, 500) } };
       }
-      // 既存の結果とマージ（追加分のみ上書き）
-      setExamResults(prev => ({ ...prev, ...(parsed.results || {}) }));
-      setExamDone(true);
-      // ===== 採点用スナップショットを保存 =====
-      setScoreSnapshot({
-        differentials: [...differentials],
-        messages: [...messages],
-        examLabels: [...selectedExamLabels, otherExam ? otherExam : null].filter(Boolean),
-        examResults: { ...examResults, ...(parsed.results || {}) },
-      });
+      // 既存の結果・登録済みの結果とマージ（追加分のみ上書き）
+      finish({ ...knownResults, ...(parsed.results || {}) });
     } catch (e) {
+      // 登録済みの結果は表示したままにする
+      if (Object.keys(registered).length > 0) setExamResults(knownResults);
       alert('検査結果の取得に失敗しました。もう一度お試しください。');
     }
     setExamLoading(false);
@@ -1110,7 +1122,7 @@ ${finalDiagnosis}
             </InfoAccordion>
             <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-4">
               <h3 className="font-bold text-indigo-700 mb-1">Step 3：精査・検査 → 最終診断</h3>
-              <p className="text-xs text-indigo-600">必要な検査を選択して「検査を実施する」を押すとAIが結果を提示します。結果確認後に最終診断を入力してください。</p>
+              <p className="text-xs text-indigo-600">必要な検査を選択して「検査を実施する」を押すと結果を表示します。結果確認後に最終診断を入力してください。</p>
             </div>
             {validDifferentials.length > 0 && (
               <div className="bg-white rounded-xl shadow-sm p-3">
