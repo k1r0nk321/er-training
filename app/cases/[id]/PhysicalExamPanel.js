@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import master from '../../lib/physical-exam/master.json';
 import { bodyArt } from '../../lib/physical-exam/body';
 import { SYSTEMS, SYSTEM_BY_ID, SPECIAL_LIMIT, tierOf, sysOf } from '../../lib/physical-exam/tiers';
+import learning from '../../lib/physical-exam/learning.json';
 import { authedFetch } from '../../lib/authed-fetch';
 
 const SPECIALS = master.exams.filter(e => tierOf(e.id) === 'special');
@@ -70,6 +71,7 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
   const [shownKey, setShownKey] = useState(null);
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [help, setHelp] = useState(null); // 学習ポイントを表示中の手技
 
   const keys = useMemo(() => regionKeys(region), [region]);
   const basicDone = useMemo(() => new Map(results.filter(r => r.kind === 'basic').map(r => [r.system, r])), [results]);
@@ -316,14 +318,20 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
               const needPose = !e.positions.includes('ANY') && !e.positions.includes(pose);
               const busy = performing && performing.startsWith(`${e.id}|`);
               return (
-                <button key={e.id} type="button" disabled={disabled || !!performing} onClick={() => performSpecial(e)}
-                  className={`w-full flex items-center gap-1.5 px-1.5 py-1.5 text-left hover:bg-teal-50 active:bg-teal-100 disabled:opacity-50 ${doneKeys ? 'bg-teal-50/60' : ''}`}>
-                  <img src={iconSrc(e.icon)} alt="" className="w-5 h-5 flex-shrink-0" />
-                  <span className="flex-1 min-w-0 text-xs font-medium text-gray-800 leading-tight">{doneKeys ? '✓ ' : ''}{e.name}</span>
-                  {busy
-                    ? <span className="text-[10px] text-teal-700 flex-shrink-0">診察中…</span>
-                    : needPose && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-orange-100 text-orange-700 flex-shrink-0">{POSITIONS.get(e.positions[0])?.name}</span>}
-                </button>
+                <div key={e.id} className={`flex items-stretch ${doneKeys ? 'bg-teal-50/60' : ''}`}>
+                  <button type="button" disabled={disabled || !!performing} onClick={() => performSpecial(e)}
+                    className="flex-1 min-w-0 flex items-center gap-1.5 pl-1.5 pr-1 py-1.5 text-left hover:bg-teal-50 active:bg-teal-100 disabled:opacity-50">
+                    <img src={iconSrc(e.icon)} alt="" className="w-5 h-5 flex-shrink-0" />
+                    <span className="flex-1 min-w-0 text-xs font-medium text-gray-800 leading-tight">{doneKeys ? '✓ ' : ''}{e.name}</span>
+                    {busy
+                      ? <span className="text-[10px] text-teal-700 flex-shrink-0">診察中…</span>
+                      : needPose && <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-orange-100 text-orange-700 flex-shrink-0">{POSITIONS.get(e.positions[0])?.name}</span>}
+                  </button>
+                  <button type="button" onClick={() => setHelp(e)} aria-label={`${e.name}の学習ポイント`}
+                    className="flex-shrink-0 w-8 flex items-center justify-center hover:bg-indigo-50 active:bg-indigo-100">
+                    <span className="w-5 h-5 rounded-full border border-indigo-300 bg-white text-indigo-600 text-[11px] font-bold leading-[18px] text-center">?</span>
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -352,6 +360,44 @@ export default function PhysicalExamPanel({ caseId, onResult, results = [], disa
           </div>
         )}
       </div>
+
+      {/* 学習ポイントのポップアップ（見るだけでは回数を消費しない） */}
+      {help && (() => {
+        const lp = learning[help.id] || {};
+        const rows = [
+          ['やり方', lp.how],
+          ['陽性・異常の所見', lp.positive],
+          ['意味', lp.meaning],
+          ['コツ・注意', lp.tip],
+          ['観察する項目', help.items],
+          ['声かけ', help.instruction],
+          ['体位', help.positions.map(x => POSITIONS.get(x)?.name || x).join('・').replace('ANY', 'どの体位でも可')],
+        ].filter(([, v]) => v);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true"
+            aria-label={`${help.name}の学習ポイント`} onClick={() => setHelp(null)}>
+            <div className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-xl bg-white shadow-xl" onClick={ev => ev.stopPropagation()}>
+              <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-gray-100">
+                <img src={iconSrc(help.icon)} alt="" className="w-7 h-7 flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <h4 className="font-bold text-gray-800 leading-tight">{help.name}</h4>
+                  <p className="text-xs text-gray-500">{help.en}</p>
+                </div>
+                <button type="button" onClick={() => setHelp(null)} aria-label="閉じる" className="text-gray-400 text-xl leading-none px-1">×</button>
+              </div>
+              <dl className="px-4 py-3 space-y-2">
+                {rows.map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-[11px] font-bold text-indigo-700">{k}</dt>
+                    <dd className="text-sm text-gray-800 leading-snug">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="px-4 pb-3 text-[11px] text-gray-400">学習ポイントを見ても、特殊手技の回数は減りません。</p>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
