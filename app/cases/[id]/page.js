@@ -808,7 +808,7 @@ ${finalDiagnosis}
                 <div className="w-2 h-2 rounded-full bg-green-400"></div>
                 <span className="text-xs text-gray-300 ml-2">問診・診察ルーム</span>
               </div>
-              {messages.length > 0 && (
+              {messages.length > 0 && roomMode === 'interview' && (
               <div className="h-72 overflow-y-auto p-4 space-y-3 bg-gray-50">
                 {messages.map((m, i) => m.role === 'exam' ? (
                   <div key={i} data-msg={i} className="flex justify-center">
@@ -885,6 +885,7 @@ ${finalDiagnosis}
                 <PhysicalExamPanel
                   caseId={caseId}
                   disabled={chatLoading}
+                  results={messages.filter(m => m.role === 'exam')}
                   onResult={entry => setMessages(prev => [...prev, entry])}
                 />
               )}
