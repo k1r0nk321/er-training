@@ -4,6 +4,7 @@ import { useRouter, useParams } from 'next/navigation';
 import { useAuth } from '../../lib/auth-context';
 import { supabase } from '../../lib/supabase';
 import { authedFetch } from '../../lib/authed-fetch';
+import { QUICK_QUESTIONS, QUICK_KEY_BY_TEXT, QUICK_LABEL_BY_KEY } from '../../lib/quick-questions';
 import PhysicalExamPanel from './PhysicalExamPanel';
 // フェーズ定義
 // 'info' → 'interview'（問診＋鑑別診断） → 'workup' → 'diagnosis' → 'result'
@@ -49,21 +50,6 @@ function patientFigure(c) {
   const f = text.search(/女性|女児|女子|妊婦|妊娠/), m = text.search(/男性|男児|男子/);
   return f >= 0 && (m < 0 || f < m) ? 'female' : 'male';
 }
-// 問診の定型質問（全症例で共通。タップすると入力欄に入り、書き足してから送れる）
-const QUICK_QUESTIONS = [
-  ['発症', 'いつから、どのように始まりましたか？'],
-  ['部位・性状', 'どこが、どのような感じでつらいですか？'],
-  ['強さ・経過', 'どのくらいの強さですか？始まってから良くなったり悪くなったりしていますか？'],
-  ['増悪・軽快', 'どうすると悪くなり、どうすると楽になりますか？'],
-  ['ほかの症状', 'ほかに気になる症状はありますか？'],
-  ['以前の経験', '以前にも同じようなことはありましたか？'],
-  ['既往歴', 'これまでにかかった病気や、受けた手術はありますか？'],
-  ['内服薬', '普段飲んでいる薬やサプリメントはありますか？'],
-  ['アレルギー', '薬や食べ物のアレルギーはありますか？'],
-  ['飲酒・喫煙', 'お酒やたばこはどのくらいですか？'],
-  ['家族歴', 'ご家族に大きな病気をされた方はいますか？'],
-  ['生活・仕事', 'お仕事や普段の生活、最近変わったことを教えてください。'],
-];
 const INTERVIEW_GUIDE = '5〜6回';
 // 鍵となる身体所見の配点（問診・診察25点のうち）
 const KEY_FINDING_POINTS = 10;
@@ -193,6 +179,22 @@ export default function CaseDetailPage() {
       .limit(3);
     if (data) setPrevResults(data);
   };
+  // ===== 基本の問診（定型質問）の登録済みの答え：症例ごとに1回だけ取得する =====
+  const quickAnswersRef = useRef(null);
+  const loadQuickAnswers = async () => {
+    if (quickAnswersRef.current?.caseId === caseId) return quickAnswersRef.current.answers;
+    let answers = {};
+    try {
+      const res = await authedFetch('/api/interview', { caseId });
+      const data = await res.json();
+      if (res.ok && data.answers) answers = data.answers;
+      else return {}; // 失敗時は保存せず、次回に取り直す
+    } catch {
+      return {};
+    }
+    quickAnswersRef.current = { caseId, answers };
+    return answers;
+  };
   // ===== 問診送信 =====
   const handleSendMessage = async () => {
     if (!inputText.trim() || chatLoading) return;
@@ -201,6 +203,20 @@ export default function CaseDetailPage() {
     const newMessages = [...messages, { role: 'resident', text: userMsg }];
     setMessages(newMessages);
     setChatLoading(true);
+    const quickAnswers = await loadQuickAnswers();
+    // 定型質問だけの送信で、答えがすべて登録済みなら、AIを使わずに返す
+    const lines = userMsg.split('\n').map(l => l.trim()).filter(Boolean);
+    const keys = lines.map(l => QUICK_KEY_BY_TEXT.get(l));
+    if (keys.every(k => k && quickAnswers[k])) {
+      setMessages(prev => [...prev, { role: 'patient', text: keys.map(k => quickAnswers[k]).join('\n') }]);
+      setChatLoading(false);
+      return;
+    }
+    const quickBlock = Object.keys(quickAnswers).length > 0
+      ? `【基本の問診への答え（登録済み）。該当する質問にはこの内容で答え、ほかの質問への返答もこれと矛盾させないこと。聞かれていない項目を自分から話さないこと】
+${Object.entries(quickAnswers).map(([k, v]) => `${QUICK_LABEL_BY_KEY.get(k) || k}：${v}`).join('\n')}
+`
+      : '';
     const conversationHistory = newMessages.map(recordLine).join('\n');
     const prompt = `あなたは救急ERに搬送された患者（または家族）の役を演じています。
 【症例情報（演じる際の根拠。研修医には見せない）】
@@ -208,7 +224,7 @@ export default function CaseDetailPage() {
 主訴：${caseData.chief_complaint || ''}
 現病歴：${caseData.history || ''}
 正解の診断：${caseData.answer_diagnosis || ''}
-【ルール】
+${quickBlock}【ルール】
 - 患者または家族として自然に返答（医学用語は使わず一般的な言葉で）
 -【診察の依頼への応答（最重要）】身体診察の所見は、画面の「🩺 診察」から研修医が自分で診察して得る仕組みである。研修医が触診・聴診・打診・視診・バイタル測定などの身体診察を文章で指示・質問した場合（例：「腹部を触診します」「呼吸音はどうですか」「Murphy徴候を確認します」）は、所見や結果を一切答えず、「（診察の所見は『🩺 診察』に切り替えて、部位と手技を選んで確認してください）」とだけ返す。自覚症状（どこが痛いか、どんな痛みか等）を尋ねる問診には患者として答えてよい
 - 【これまでの問診の流れ】に「研修医の診察［…］」の行がある場合、それは研修医がすでに行った診察とその所見である。患者としてその診察を受けたものとして、矛盾しないように返答する
@@ -913,7 +929,7 @@ ${finalDiagnosis}
                       <div className={`text-xs mb-1 ${m.role === 'resident' ? 'text-blue-200' : 'text-gray-400'}`}>
                         {m.role === 'resident' ? '研修医（あなた）' : '患者/家族'}
                       </div>
-                      {m.text}
+                      <div className="whitespace-pre-wrap">{m.text}</div>
                     </div>
                   </div>
                 ))}
@@ -946,7 +962,7 @@ ${finalDiagnosis}
                   <p className="text-[11px] text-gray-500 flex-shrink-0 ml-2" aria-label="質問した回数">質問 {messages.filter(m => m.role === 'resident').length}回<span className="text-gray-400">（目安 {INTERVIEW_GUIDE}）</span></p>
                 </div>
                 <div className="flex gap-1 overflow-x-auto pb-1.5 mb-1" aria-label="定型質問">
-                  {QUICK_QUESTIONS.map(([label, text]) => {
+                  {QUICK_QUESTIONS.map(([, label, text]) => {
                     const used = inputText.includes(text) || messages.some(m => m.role === 'resident' && m.text.includes(text));
                     return (
                       <button key={label} type="button" disabled={chatLoading || inputText.includes(text)}
