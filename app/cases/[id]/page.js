@@ -4,6 +4,7 @@ import { useRouter, useParams } from 'next/navigation';
 import { useAuth } from '../../lib/auth-context';
 import { supabase } from '../../lib/supabase';
 import { authedFetch } from '../../lib/authed-fetch';
+import PhysicalExamPanel from './PhysicalExamPanel';
 // フェーズ定義
 // 'info' → 'interview'（問診＋鑑別診断） → 'workup' → 'diagnosis' → 'result'
 // 検査リスト定義
@@ -30,6 +31,15 @@ const PCT_RULE = `- 【プロカルシトニン（PCT）の値の決め方（厳
   - ウイルス性疾患、敗血症・菌血症を伴わない肺炎、単純性膀胱炎などの局所感染：ほとんど上昇しない。基準範囲内〜0.5 ng/mL未満
   - 細菌による敗血症・菌血症をきたしている疾患：0.5 ng/mL以上
   - 閉塞性腎盂腎炎・化膿性胆管炎など敗血症をきたしやすい疾患：10 ng/mL以上。重症例では100 ng/mL以上もありうる`;
+// 問診・診察の記録1件を、AIへ渡すテキスト1行にする
+const EXAM_STATUS_LABEL = { positive: '異常所見あり', normal: '異常なし', unable: '評価不能', contraindicated: '禁忌', done: '実施' };
+function recordLine(m) {
+  if (m.role === 'exam') {
+    const findings = (m.findings || []).map(f => f.text).join(' ');
+    return `研修医の診察［${m.examName}／${m.site}／${m.pose}］：${findings}`;
+  }
+  return `${m.role === 'resident' ? '研修医' : '患者/家族'}：${m.text}`;
+}
 // ===== アコーディオンコンポーネント =====
 // ステップごとの配色（タブとアコーディオン・パネルで統一）
 const STEP_THEME = {
@@ -70,6 +80,7 @@ export default function CaseDetailPage() {
   // ===== 問診チャット =====
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
+  const [roomMode, setRoomMode] = useState('interview'); // 'interview'（問診）| 'exam'（診察）
   const [chatLoading, setChatLoading] = useState(false);
   const [interviewCoaching, setInterviewCoaching] = useState('');
   const [showCoaching, setShowCoaching] = useState(false);
@@ -163,19 +174,17 @@ export default function CaseDetailPage() {
     const newMessages = [...messages, { role: 'resident', text: userMsg }];
     setMessages(newMessages);
     setChatLoading(true);
-    const conversationHistory = newMessages.map(m =>
-      `${m.role === 'resident' ? '研修医' : '患者/家族'}：${m.text}`
-    ).join('\n');
+    const conversationHistory = newMessages.map(recordLine).join('\n');
     const prompt = `あなたは救急ERに搬送された患者（または家族）の役を演じています。
 【症例情報（演じる際の根拠。研修医には見せない）】
 症例タイトル：${caseData.title}
 主訴：${caseData.chief_complaint || ''}
 現病歴：${caseData.history || ''}
 正解の診断：${caseData.answer_diagnosis || ''}
-身体所見（診察された場合のみ答える）：${caseData.physical_exam || ''}
 【ルール】
-- 患者または家族として自然に返答（医学用語は使わず一般的な言葉で）。ただし、身体所見については、患者又は家族の返答ではなく、医師がとる医学所見情報を回答する。
--【診察への応答（最重要）】研修医が触診・聴診・打診・視診などの身体診察を指示した場合（例：「腹部を触診します」「Murphy徴候を確認します」「呼吸音を聴診します」「心音を聴診します」「腹膜刺激徴候を確認します」など）は、必ず【身体所見】を回答する。身体所見に記載がない部位は「特に異常は認めません」と答える
+- 患者または家族として自然に返答（医学用語は使わず一般的な言葉で）
+-【診察の依頼への応答（最重要）】身体診察の所見は、画面の「🩺 診察」から研修医が自分で診察して得る仕組みである。研修医が触診・聴診・打診・視診・バイタル測定などの身体診察を文章で指示・質問した場合（例：「腹部を触診します」「呼吸音はどうですか」「Murphy徴候を確認します」）は、所見や結果を一切答えず、「（診察の所見は『🩺 診察』に切り替えて、部位と手技を選んで確認してください）」とだけ返す。自覚症状（どこが痛いか、どんな痛みか等）を尋ねる問診には患者として答えてよい
+- 【これまでの問診の流れ】に「研修医の診察［…］」の行がある場合、それは研修医がすでに行った診察とその所見である。患者としてその診察を受けたものとして、矛盾しないように返答する
 - 1〜3文で簡潔に返答
 - 絶対に診断名を自分から言わない
 - 検査結果（採血・心電図・画像・培養など）に関する質問には「検査をしてみないとわかりません」と答える。検査結果は次のStep3で提示されるため、このStep2では回答しない
@@ -194,13 +203,11 @@ ${conversationHistory}
   };
   // ===== 指導コメント =====
   const handleGetCoaching = async () => {
-    if (messages.length === 0) { alert('まず問診を行ってください'); return; }
+    if (messages.length === 0) { alert('まず問診または診察を行ってください'); return; }
     setCoachingLoading(true);
     setShowCoaching(true);
     setInterviewCoaching('');
-    const conversationHistory = messages.map(m =>
-      `${m.role === 'resident' ? '研修医' : '患者/家族'}：${m.text}`
-    ).join('\n');
+    const conversationHistory = messages.map(recordLine).join('\n');
     const prompt = `救急・ER専門の指導医として、研修医の問診を評価してください。
 【症例】タイトル：${caseData.title}、正解：${caseData.answer_diagnosis || ''}
 【問診記録】
@@ -417,7 +424,7 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
       examResults,
     };
     const interviewRecord = snap.messages.length > 0
-      ? snap.messages.map(m => `${m.role === 'resident' ? '研修医' : '患者/家族'}：${m.text}`).join('\n')
+      ? snap.messages.map(recordLine).join('\n')
       : '（問診なし）';
     const examRecord = snap.examLabels.length > 0
       ? snap.examLabels.map(label => `${label}：${snap.examResults[label] || '（結果あり）'}`).join('\n')
@@ -440,7 +447,7 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
 - 禁止例：「心エコーでTRPG正常であり肺高血圧症の根拠不十分」「心電図でVTが確認されたのに鑑別に挙げていない」のように、Step3の検査所見を根拠に鑑別を評価する記述は一切書かない。鑑別の妥当性はStep1・Step2の症状・身体所見・初期検査のみから論じること
 【症例】タイトル：${caseData.title}、正解の診断：${caseData.answer_diagnosis || ''}
 採点基準：${caseData.scoring_criteria || '総合的に判断'}
-【研修医の問診記録（Step2）】
+【研修医の問診・診察記録（Step2）。「研修医の診察［手技／部位／体位］：所見」の行は、研修医が自分で選んで実施した身体診察とその結果】
 ${interviewRecord}
 【選択した検査】
 ${examRecord}
@@ -778,7 +785,7 @@ ${finalDiagnosis}
             </InfoAccordion>
             <div className="bg-purple-50 border border-purple-100 rounded-xl p-4">
               <h3 className="font-bold text-purple-700 mb-1">Step 2：問診・診察・鑑別診断</h3>
-              <p className="text-xs text-purple-600">患者または家族にAIが役を演じて応答します。診察の指示（「腹部を触らせてください」など）も入力できます。問診後、下の鑑別診断欄に現時点での診断を入力してください。</p>
+              <p className="text-xs text-purple-600">「💬 問診」では患者または家族にAIが役を演じて応答します。「🩺 診察」に切り替えると、身体図から部位と手技を選んで診察できます。問診と診察は何度でも行き来できます。終わったら、下の鑑別診断欄に現時点での診断を入力してください。</p>
             </div>
             {/* 問診ヒント */}
             <button
@@ -803,7 +810,26 @@ ${finalDiagnosis}
               </div>
               {messages.length > 0 && (
               <div className="h-72 overflow-y-auto p-4 space-y-3 bg-gray-50">
-                {messages.map((m, i) => (
+                {messages.map((m, i) => m.role === 'exam' ? (
+                  <div key={i} data-msg={i} className="flex justify-center">
+                    <div className={`w-full px-3 py-2.5 rounded-xl text-sm border ${m.status === 'positive' ? 'bg-amber-50 border-amber-200' : m.status === 'contraindicated' || m.status === 'unable' ? 'bg-red-50 border-red-200' : 'bg-teal-50 border-teal-100'}`}>
+                      <div className="flex items-center gap-2 mb-1">
+                        <img src={`/exam-icons/${m.icon}.svg`} alt="" className="w-5 h-5" />
+                        <span className="text-xs font-bold text-gray-700">診察：{m.examName}</span>
+                        <span className="text-[11px] text-gray-400 ml-auto">{m.site}・{m.pose}</span>
+                      </div>
+                      {(m.status === 'contraindicated' || m.status === 'unable') && (
+                        <p className="text-xs font-bold text-red-600 mb-0.5">{EXAM_STATUS_LABEL[m.status]}</p>
+                      )}
+                      {(m.findings || []).map((f, j) => (
+                        <div key={j}>
+                          <p className="text-gray-800">{f.text}</p>
+                          {f.reaction && <p className="text-xs text-gray-500 mt-0.5">患者：「{f.reaction}」</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
                   <div key={i} data-msg={i} className={`flex ${m.role === 'resident' ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-xs px-4 py-2.5 rounded-2xl text-sm ${m.role === 'resident' ? 'bg-blue-600 text-white rounded-br-sm' : 'bg-white text-gray-800 shadow-sm rounded-bl-sm border border-gray-100'}`}>
                       <div className={`text-xs mb-1 ${m.role === 'resident' ? 'text-blue-200' : 'text-gray-400'}`}>
@@ -827,14 +853,23 @@ ${finalDiagnosis}
                 <div ref={chatBottomRef}></div>
               </div>
               )}
+              <div className="flex border-t border-gray-200">
+                {[['interview', '💬 問診'], ['exam', '🩺 診察']].map(([key, label]) => (
+                  <button key={key} type="button" onClick={() => setRoomMode(key)}
+                    className={`flex-1 py-2.5 text-sm font-bold transition ${roomMode === key ? (key === 'exam' ? 'bg-teal-600 text-white' : 'bg-indigo-600 text-white') : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {roomMode === 'interview' ? (
               <div className="p-3 border-t border-gray-100 bg-white">
-                <p className="text-xs font-bold text-gray-700 mb-1.5">🩺 問診・診察の指示を入力してください</p>
+                <p className="text-xs font-bold text-gray-700 mb-1.5">💬 患者・家族への質問を入力してください</p>
                 <div className="flex gap-2 items-end">
                   <textarea
                     value={inputText}
                     onChange={e => setInputText(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); } }}
-                    placeholder="質問や診察の指示を入力（例：いつから痛みますか？ / お腹を触診させてください）"
+                    placeholder="質問を入力（例：いつから痛みますか？ / 持病はありますか？）"
                     rows={2}
                     className="flex-1 border-2 border-indigo-300 bg-indigo-50 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:bg-white resize-none placeholder-gray-400"
                     disabled={chatLoading}
@@ -844,8 +879,15 @@ ${finalDiagnosis}
                     送信 ▶
                   </button>
                 </div>
-                <p className="text-xs text-gray-400 mt-1">Enter で送信 / Shift+Enter で改行</p>
+                <p className="text-xs text-gray-400 mt-1">Enter で送信 / Shift+Enter で改行　・　身体診察は「🩺 診察」から行います</p>
               </div>
+              ) : (
+                <PhysicalExamPanel
+                  caseId={caseId}
+                  disabled={chatLoading}
+                  onResult={entry => setMessages(prev => [...prev, entry])}
+                />
+              )}
             </div>
             <button onClick={handleGetCoaching} disabled={coachingLoading || messages.length === 0}
               className="w-full border border-purple-400 text-purple-600 py-3 rounded-xl font-bold text-sm hover:bg-purple-50 disabled:opacity-40 transition">
@@ -932,9 +974,15 @@ ${finalDiagnosis}
               {messages.length > 0 ? (
                 <div className="space-y-2">
                   {messages.map((m, i) => (
+                    m.role === 'exam' ? (
+                    <div key={i} className="text-xs px-3 py-2 rounded-lg bg-teal-50 text-teal-900">
+                      <span className="font-bold">診察［{m.examName}／{m.site}］：</span>{(m.findings || []).map(f => f.text).join(' ')}
+                    </div>
+                    ) : (
                     <div key={i} className={`text-xs px-3 py-2 rounded-lg ${m.role === 'resident' ? 'bg-blue-50 text-blue-800' : 'bg-gray-50 text-gray-700'}`}>
                       <span className="font-bold">{m.role === 'resident' ? '研修医' : '患者/家族'}：</span>{m.text}
                     </div>
+                    )
                   ))}
                 </div>
               ) : (
