@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../lib/auth-context';
 import { supabase } from '../lib/supabase';
+import examNames from '../lib/exam-names.json';
 
 const ADMIN_EMAIL = 'nakamae@mub.biglobe.ne.jp';
 
@@ -43,6 +44,8 @@ export default function AdminPage() {
 
   const [loadingData, setLoadingData] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
+  const [findingStats, setFindingStats] = useState(null);
+  const [findingExporting, setFindingExporting] = useState(false);
 
   const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '', important: false });
   const [postingAnnounce, setPostingAnnounce] = useState(false);
@@ -168,6 +171,87 @@ export default function AdminPage() {
     fetchAll();
   };
 
+
+  // ===== 診察所見（症例別の異常所見）一覧の取得とExcel用CSV出力 =====
+  const fetchAllFindings = async () => {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from('case_exam_findings')
+        .select('*')
+        .order('id')
+        .range(from, from + 999);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    return rows;
+  };
+  const loadFindingStats = async () => {
+    try {
+      const rows = await fetchAllFindings();
+      setFindingStats({
+        total: rows.length,
+        cases: new Set(rows.map(r => r.case_id)).size,
+        caseText: rows.filter(r => r.basis === 'case_text' && r.status !== 'unmapped').length,
+        inferred: rows.filter(r => r.basis === 'inferred').length,
+        unmapped: rows.filter(r => r.status === 'unmapped').length,
+      });
+    } catch (e) {
+      setFindingStats({ error: e?.message || '取得に失敗しました' });
+    }
+  };
+  useEffect(() => {
+    if (activeTab === 'findings' && !findingStats) loadFindingStats();
+  }, [activeTab]);
+  const exportFindingsCsv = async () => {
+    setFindingExporting(true);
+    try {
+      const rows = await fetchAllFindings();
+      const { data: caseRows, error } = await supabase
+        .from('cases')
+        .select('id, case_number, title, answer_diagnosis, physical_exam');
+      if (error) throw error;
+      const caseMap = Object.fromEntries((caseRows || []).map(c => [c.id, c]));
+      const sideLabel = { R: '右', L: '左', BOTH: '両側', N: '－' };
+      const statusLabel = { positive: '異常・陽性', unable: '評価不能', contraindicated: '禁忌', unmapped: '対応手技なし' };
+      const basisLabel = { case_text: '症例記載', inferred: '推定追加' };
+      const reviewLabel = { approved: '許可', pending: '未確認', rejected: '却下' };
+      const header = ['症例番号', '症例タイトル', '診断', '手技ID', '手技名', '側', '局在', '区分', '所見', '患者の反応', '根拠', '理由', '確認状態', '症例の身体所見（原文）', '行ID'];
+      const sorted = [...rows].sort((a, b) => {
+        const ca = Number(caseMap[a.case_id]?.case_number) || 0;
+        const cb = Number(caseMap[b.case_id]?.case_number) || 0;
+        if (ca !== cb) return ca - cb;
+        if (a.basis !== b.basis) return a.basis === 'case_text' ? -1 : 1;
+        return (a.exam_id || 'ZZZ').localeCompare(b.exam_id || 'ZZZ');
+      });
+      const lines = sorted.map(r => {
+        const c = caseMap[r.case_id] || {};
+        return [
+          c.case_number || '', c.title || '', c.answer_diagnosis || '',
+          r.exam_id || '', r.exam_id ? (examNames.exams[r.exam_id] || '（マスタにないID）') : '',
+          sideLabel[r.finding_side] || r.finding_side,
+          r.region_id ? (examNames.regions[r.region_id] || r.region_id) : '',
+          statusLabel[r.status] || r.status,
+          r.finding_text || '', r.patient_reaction || '',
+          basisLabel[r.basis] || r.basis, r.rationale || '',
+          reviewLabel[r.review_status] || r.review_status,
+          c.physical_exam || '', r.id,
+        ];
+      });
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + [header, ...lines].map(l => l.map(esc).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `診察所見一覧_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e?.message || '出力に失敗しました');
+    }
+    setFindingExporting(false);
+  };
   const fetchAll = async () => {
     setLoadingData(true);
     const [
@@ -442,6 +526,7 @@ export default function AdminPage() {
             { key: 'cases',    label: '📋 症例' },
             { key: 'announce', label: '📢 お知らせ' },
             { key: 'updates',  label: '🆕 更新情報' },
+            { key: 'findings', label: '🩺 診察所見' },
             { key: 'settings', label: '⚙️ 設定' },
           ].map(t => (
             <button key={t.key}
@@ -941,6 +1026,29 @@ export default function AdminPage() {
               ))}
               {appUpdates.length === 0 && <p className="text-center text-gray-400 py-6 text-sm">アップデート情報がありません</p>}
             </div>
+          </div>
+        )}
+
+        {/* ==== 診察所見タブ ==== */}
+        {activeTab === 'findings' && (
+          <div className="space-y-4 max-w-2xl">
+            <h2 className="font-bold text-gray-700">症例別の診察所見（異常所見のみ登録）</h2>
+            <p className="text-sm text-gray-500">各症例に登録した異常な身体所見の一覧です。登録のない手技は「異常なし」として扱う前提です。Excelで開けるCSVをダウンロードして内容を確認できます。</p>
+            {!findingStats && <p className="text-sm text-gray-400">読み込み中...</p>}
+            {findingStats?.error && <p className="text-sm text-red-600">{findingStats.error}</p>}
+            {findingStats && !findingStats.error && (
+              <div className="bg-white rounded-xl shadow-sm p-4 grid grid-cols-2 gap-3 text-sm">
+                <div><span className="text-gray-500">登録行数</span><p className="text-xl font-bold text-gray-800">{findingStats.total}</p></div>
+                <div><span className="text-gray-500">登録のある症例</span><p className="text-xl font-bold text-gray-800">{findingStats.cases}</p></div>
+                <div><span className="text-gray-500">症例記載に基づく</span><p className="text-xl font-bold text-gray-800">{findingStats.caseText}</p></div>
+                <div><span className="text-gray-500">診断から推定して追加</span><p className="text-xl font-bold text-gray-800">{findingStats.inferred}</p></div>
+                <div><span className="text-gray-500">対応手技なし</span><p className="text-xl font-bold text-gray-800">{findingStats.unmapped}</p></div>
+              </div>
+            )}
+            <button onClick={exportFindingsCsv} disabled={findingExporting}
+              className="bg-emerald-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-emerald-700 disabled:opacity-40 transition">
+              {findingExporting ? '出力中...' : '📥 Excel用CSVをダウンロード'}
+            </button>
           </div>
         )}
 
