@@ -40,6 +40,17 @@ function recordLine(m) {
   }
   return `${m.role === 'resident' ? '研修医' : '患者/家族'}：${m.text}`;
 }
+// 症例の文面から、身体図に使う患者像（成人男性・成人女性・小児）を決める
+function patientFigure(c) {
+  const text = `${c?.history || ''} ${c?.title || ''} ${c?.chief_complaint || ''}`;
+  const age = text.match(/([0-9０-９]+)\s*歳/);
+  const years = age ? Number(age[1].replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0))) : null;
+  if ((years !== null && years <= 12) || (years === null && /乳児|幼児|小児|男児|女児|[かヶケカ]月/.test(text))) return 'child';
+  const f = text.search(/女性|女児|女子|妊婦|妊娠/), m = text.search(/男性|男児|男子/);
+  return f >= 0 && (m < 0 || f < m) ? 'female' : 'male';
+}
+// 鍵となる身体所見の配点（問診・診察25点のうち）
+const KEY_FINDING_POINTS = 10;
 // ===== アコーディオンコンポーネント =====
 // ステップごとの配色（タブとアコーディオン・パネルで統一）
 const STEP_THEME = {
@@ -429,6 +440,26 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
     const examRecord = snap.examLabels.length > 0
       ? snap.examLabels.map(label => `${label}：${snap.examResults[label] || '（結果あり）'}`).join('\n')
       : '（精査なし）';
+    // 鍵となる身体所見をとれたか（とれた所見のIDをサーバーで照合する）
+    let keyReview = null;
+    try {
+      const obtainedIds = snap.messages.filter(m => m.role === 'exam')
+        .flatMap(m => (m.findings || []).flatMap(f => f.ids || (f.id ? [f.id] : [])));
+      const res = await authedFetch('/api/exam', { caseId, review: true, obtainedIds });
+      const data = await res.json();
+      if (res.ok && !data.error && data.total > 0) keyReview = data;
+    } catch (e) {
+      console.warn('鍵所見の照合に失敗:', e);
+    }
+    const keyPoints = keyReview ? Math.round(KEY_FINDING_POINTS * keyReview.obtained / keyReview.total) : 0;
+    const interviewMax = keyReview ? 25 - KEY_FINDING_POINTS : 25;
+    const keyBlock = keyReview ? `【鍵となる身体所見の取得状況】
+この症例で研修医が必ずとるべき身体所見は${keyReview.total}個で、研修医は${keyReview.obtained}個を取得した。
+取得できた所見：${keyReview.items.filter(i => i.obtained).map(i => `${i.exam}（${i.text}）`).join('／') || 'なし'}
+取得できなかった所見：${keyReview.items.filter(i => !i.obtained).map(i => `${i.exam}（${i.text}）`).join('／') || 'なし'}
+- この取得状況は別枠（${KEY_FINDING_POINTS}点満点）で機械的に採点済みである。そのため breakdown の interview は「問診の質と、診察の選び方の妥当性」だけを${interviewMax}点満点で採点し、${interviewMax}点を超える値にしないこと。score は breakdown の合計とすること
+- 取得できなかった所見があれば、interview_feedback か improvement で、どの診察をすれば得られたかに触れること
+` : '';
     const prompt = `救急・ERの指導医として研修医の症例対応を100点満点で採点してください。
 【重要な採点方針】
 - 評価対象は「問診・身体診察・検査選択・鑑別診断・最終診断」の過程のみです
@@ -449,7 +480,7 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
 採点基準：${caseData.scoring_criteria || '総合的に判断'}
 【研修医の問診・診察記録（Step2）。「研修医の診察［手技／部位／体位］：所見」の行は、研修医が自分で選んで実施した身体診察とその結果】
 ${interviewRecord}
-【選択した検査】
+${keyBlock}【選択した検査】
 ${examRecord}
 【鑑別診断】
 ${snap.differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n') || '（未入力）'}
@@ -460,7 +491,7 @@ ${finalDiagnosis}
   "score": 85,
   "passed": true,
   "breakdown": {
-    "interview": 25,
+    "interview": ${interviewMax},
     "workup": 25,
     "differential": 25,
     "final_diagnosis": 25
@@ -480,6 +511,14 @@ ${finalDiagnosis}
       }
       const text = (data.text || data.content || '').replace(/```json|```/g, '').trim();
       const parsed = JSON.parse(text);
+      if (keyReview && parsed.breakdown) {
+        // 問診・診察 = AIの採点（上限あり）＋ 鍵となる身体所見の点
+        const b = parsed.breakdown;
+        b.interview = Math.min(interviewMax, Math.max(0, Number(b.interview) || 0)) + keyPoints;
+        parsed.score = ['interview', 'workup', 'differential', 'final_diagnosis']
+          .reduce((sum, k) => sum + (Number(b[k]) || 0), 0);
+        parsed.key_findings = { ...keyReview, points: keyPoints, max: KEY_FINDING_POINTS };
+      }
       parsed.passed = (parsed.score >= 80);
       setScoreResult(parsed);
       setPhase('result');
@@ -604,6 +643,29 @@ ${finalDiagnosis}
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+          {/* 鍵となる身体所見の振り返り */}
+          {scoreResult.key_findings && (
+            <div className="bg-white rounded-xl shadow-sm p-4">
+              <div className="flex items-baseline justify-between mb-1">
+                <h3 className="font-bold text-gray-700">🩺 鍵となる身体所見</h3>
+                <span className="text-sm font-bold text-teal-700">{scoreResult.key_findings.obtained} / {scoreResult.key_findings.total}個（{scoreResult.key_findings.points} / {scoreResult.key_findings.max}点）</span>
+              </div>
+              <p className="text-xs text-gray-500 mb-2">この症例で必ずとりたい所見です。点数は「問診・診察」に含まれています。</p>
+              <ul className="space-y-2">
+                {scoreResult.key_findings.items.map((it, i) => (
+                  <li key={i} className={`rounded-lg border px-3 py-2 ${it.obtained ? 'border-teal-200 bg-teal-50' : 'border-amber-200 bg-amber-50'}`}>
+                    <p className="text-sm text-gray-800">
+                      <span className={`font-bold mr-1 ${it.obtained ? 'text-teal-700' : 'text-amber-700'}`}>{it.obtained ? '✓ とれた' : '✗ とれなかった'}</span>
+                      {it.text}
+                    </p>
+                    <p className="text-xs text-gray-600 mt-0.5">
+                      {it.exam}（{it.site}）{!it.obtained && <span className="font-bold text-amber-800">　→ {it.how}でとれます</span>}
+                    </p>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {/* AIフィードバック */}
@@ -785,7 +847,7 @@ ${finalDiagnosis}
             </InfoAccordion>
             <div className="bg-purple-50 border border-purple-100 rounded-xl p-4">
               <h3 className="font-bold text-purple-700 mb-1">Step 2：問診・診察・鑑別診断</h3>
-              <p className="text-xs text-purple-600">「💬 問診」では患者または家族にAIが役を演じて応答します。「🩺 診察」に切り替えると、身体図から部位と手技を選んで診察できます。問診と診察は何度でも行き来できます。終わったら、下の鑑別診断欄に現時点での診断を入力してください。</p>
+              <p className="text-xs text-purple-600">「💬 問診」では患者または家族にAIが役を演じて応答します。「🩺 診察」に切り替えると、①系統ごとの基本診察（視診・触診・打診・聴診）を1タップでまとめて行い、②疑う疾患に合わせた特殊手技を5つまで選んで行えます。問診と診察は何度でも行き来できます。終わったら、下の鑑別診断欄に現時点での診断を入力してください。</p>
             </div>
             {/* 問診ヒント */}
             <button
@@ -884,6 +946,7 @@ ${finalDiagnosis}
               ) : (
                 <PhysicalExamPanel
                   caseId={caseId}
+                  figure={patientFigure(caseData)}
                   disabled={chatLoading}
                   results={messages.filter(m => m.role === 'exam')}
                   onResult={entry => setMessages(prev => [...prev, entry])}

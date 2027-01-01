@@ -1,8 +1,16 @@
 import { createClient } from '@supabase/supabase-js';
 import { getAuthedUser } from '../../lib/auth-server';
 import master from '../../lib/physical-exam/master.json';
+import { EXAM_CLASS, SYSTEM_BY_ID } from '../../lib/physical-exam/tiers';
 
 const EXAMS = new Map(master.exams.map(e => [e.id, e]));
+const REGION_NAME = new Map(master.regions.map(r => [r.id, r.name.replace('腹部9区：', '')]));
+const SIDE_LABEL = { R: '右', L: '左', BOTH: '両側', N: '' };
+const siteOf = row => {
+  const place = (row.region_id && REGION_NAME.get(row.region_id)) || EXAMS.get(row.exam_id)?.opName || '';
+  const side = SIDE_LABEL[row.finding_side] || '';
+  return place.startsWith(side) ? place : `${side}${place}`;
+};
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 測定系の手技：異常の登録がなければ来院時バイタルを添えて返す
@@ -46,10 +54,93 @@ export async function POST(req) {
   } catch {
     return Response.json({ error: 'リクエストの形式が正しくありません' }, { status: 400 });
   }
-  const { caseId, examId, side, regionId } = body || {};
+  const { caseId, examId, side, regionId, system, review, obtainedIds } = body || {};
+  if (!UUID_RE.test(caseId || '')) {
+    return Response.json({ error: '症例の指定が正しくありません' }, { status: 400 });
+  }
+
+  // ===== 振り返り：鍵となる所見と、とれたかどうか =====
+  if (review) {
+    const got = new Set(Array.isArray(obtainedIds) ? obtainedIds.filter(x => UUID_RE.test(x || '')) : []);
+    const { data: keys, error: keyErr } = await supabase
+      .from('case_exam_findings')
+      .select('id, exam_id, finding_side, region_id, finding_text')
+      .eq('case_id', caseId)
+      .eq('is_key', true)
+      .eq('status', 'positive')
+      .eq('review_status', 'approved');
+    if (keyErr) {
+      console.error('exam review error:', keyErr);
+      return Response.json({ error: '所見の取得に失敗しました' }, { status: 500 });
+    }
+    const items = (keys || []).filter(r => EXAMS.has(r.exam_id)).map(r => {
+      const cls = EXAM_CLASS.get(r.exam_id);
+      return {
+        text: r.finding_text,
+        exam: EXAMS.get(r.exam_id).name,
+        site: siteOf(r),
+        tier: cls.tier,
+        how: cls.tier === 'basic'
+          ? `「${SYSTEM_BY_ID.get(cls.sys)?.label}」の基本診察`
+          : `特殊手技「${EXAMS.get(r.exam_id).name}」`,
+        obtained: got.has(r.id),
+      };
+    });
+    return Response.json({ total: items.length, obtained: items.filter(i => i.obtained).length, items });
+  }
+
+  // ===== 系統ごとの基本診察（視診・触診・打診・聴診・測定をまとめて実施） =====
+  if (system) {
+    const sys = SYSTEM_BY_ID.get(system);
+    if (!sys) return Response.json({ error: '系統の指定が正しくありません' }, { status: 400 });
+    const ids = master.exams.filter(e => {
+      const c = EXAM_CLASS.get(e.id);
+      return c.sys === system && c.tier === 'basic';
+    }).map(e => e.id);
+    const { data: rows, error } = await supabase
+      .from('case_exam_findings')
+      .select('id, exam_id, finding_side, region_id, status, finding_text, patient_reaction')
+      .eq('case_id', caseId)
+      .in('exam_id', ids)
+      .eq('review_status', 'approved')
+      .neq('status', 'unmapped');
+    if (error) {
+      console.error('exam lookup error:', error);
+      return Response.json({ error: '所見の取得に失敗しました' }, { status: 500 });
+    }
+    const order = new Map(ids.map((id, i) => [id, i]));
+    // 同じ手技・同じ文面の行（部位別に登録されたもの）は1つにまとめる
+    const merged = new Map();
+    for (const r of (rows || []).sort((a, b) => order.get(a.exam_id) - order.get(b.exam_id))) {
+      const k = `${r.exam_id}|${r.finding_side}|${r.finding_text}`;
+      if (merged.has(k)) { merged.get(k).ids.push(r.id); continue; }
+      merged.set(k, {
+        id: r.id,
+        ids: [r.id],
+        exam: EXAMS.get(r.exam_id).name,
+        site: siteOf(r),
+        status: r.status,
+        text: r.finding_text,
+        reaction: r.patient_reaction || null,
+      });
+    }
+    const findings = [...merged.values()];
+    let vitals = null;
+    if (system === 'general') {
+      const { data: c } = await supabase.from('cases').select('vital_signs').eq('id', caseId).maybeSingle();
+      vitals = c?.vital_signs || null;
+    }
+    return Response.json({
+      status: findings.length > 0 ? 'positive' : 'normal',
+      findings,
+      vitals,
+      covered: ids.length,
+    });
+  }
+
   const exam = EXAMS.get(examId);
-  if (!UUID_RE.test(caseId || '') || !exam) {
-    return Response.json({ error: '症例または手技の指定が正しくありません' }, { status: 400 });
+  if (!exam) {
+    return Response.json({ error: '手技の指定が正しくありません' }, { status: 400 });
   }
   const reqSide = ['R', 'L', 'BOTH'].includes(side) ? side : 'N';
   const reqRegion = /^REG_\d{3}$/.test(regionId || '') ? regionId : null;
@@ -60,7 +151,7 @@ export async function POST(req) {
 
   const { data: rows, error } = await supabase
     .from('case_exam_findings')
-    .select('finding_side, region_id, status, finding_text, patient_reaction')
+    .select('id, finding_side, region_id, status, finding_text, patient_reaction')
     .eq('case_id', caseId)
     .eq('exam_id', examId)
     .eq('review_status', 'approved')
@@ -89,7 +180,7 @@ export async function POST(req) {
   if (matched.length > 0) {
     return Response.json({
       status: 'positive',
-      findings: matched.map(r => ({ text: r.finding_text, reaction: r.patient_reaction || null })),
+      findings: matched.map(r => ({ id: r.id, text: r.finding_text, reaction: r.patient_reaction || null })),
     });
   }
 

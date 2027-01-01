@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '../lib/auth-context';
 import { supabase } from '../lib/supabase';
 import examNames from '../lib/exam-names.json';
+import { EXAM_CLASS, SYSTEM_BY_ID } from '../lib/physical-exam/tiers';
 
 const ADMIN_EMAIL = 'nakamae@mub.biglobe.ne.jp';
 
@@ -217,7 +218,7 @@ export default function AdminPage() {
       const statusLabel = { positive: '異常・陽性', unable: '評価不能', contraindicated: '禁忌', unmapped: '対応手技なし' };
       const basisLabel = { case_text: '症例記載', inferred: '推定追加' };
       const reviewLabel = { approved: '許可', pending: '未確認', rejected: '却下' };
-      const header = ['症例番号', '症例タイトル', '診断', '手技ID', '手技名', '側', '局在', '区分', '所見', '患者の反応', '根拠', '理由', '確認状態', '症例の身体所見（原文）', '行ID'];
+      const header = ['症例番号', '症例タイトル', '診断', '手技ID', '手技名', '側', '局在', '区分', '所見', '患者の反応', '根拠', '理由', '確認状態', '鍵となる所見', '診察の区分', '症例の身体所見（原文）', '行ID'];
       const sorted = [...rows].sort((a, b) => {
         const ca = Number(caseMap[a.case_id]?.case_number) || 0;
         const cb = Number(caseMap[b.case_id]?.case_number) || 0;
@@ -236,6 +237,10 @@ export default function AdminPage() {
           r.finding_text || '', r.patient_reaction || '',
           basisLabel[r.basis] || r.basis, r.rationale || '',
           reviewLabel[r.review_status] || r.review_status,
+          r.is_key ? '鍵' : '',
+          r.exam_id && EXAM_CLASS.get(r.exam_id)
+            ? `${SYSTEM_BY_ID.get(EXAM_CLASS.get(r.exam_id).sys)?.label}／${{ basic: '基本診察', special: '特殊手技', action: '共通行動' }[EXAM_CLASS.get(r.exam_id).tier]}`
+            : '',
           c.physical_exam || '', r.id,
         ];
       });

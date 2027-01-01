@@ -167,15 +167,17 @@ function sitArt(state, regionFor) {
     circle('鼠径部', 158, back ? 560 : 528, 22, imgL, '鼠径');
     circle('鼠径部', 242, back ? 560 : 528, 22, imgR, '鼠径');
   }
+  const fig = fitFigure(state.figure, 'sit-' + (back ? 'back' : 'front'), spots, vb, root);
+  vb = fig.vb;
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const fs = Math.round(Number(vb.split(' ')[2]) * (root === '頭部' ? 0.04 : 0.052));
-  const artSpots = spots.map(p => {
+  const artSpots = fig.spots.map(p => {
     const id = regionFor(p.name); if (!id) return '';
     const sel = state.region === id ? ' sel' : '';
     const label = zoom && p.label ? '<text x="' + (p.x + p.w / 2) + '" y="' + (p.y + p.h / 2 + fs / 3) + '" text-anchor="middle" style="font-size:' + fs + 'px;pointer-events:none">' + esc(p.label) + '</text>' : '';
     return '<g class="hot' + sel + '" role="button" tabindex="0" data-region="' + esc(id) + '" data-side="' + p.side + '" aria-label="' + esc(p.name) + '"><title>' + esc(p.name) + '</title><rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '" rx="' + p.round + '"/>' + label + '</g>';
   }).join('');
-  const img = '<image href="/exam-body/sit-' + (back ? 'back' : 'front') + '.webp" x="0" y="0" width="400" height="887"/>';
+  const img = '<image href="/exam-body/sit-' + (back ? 'back' : 'front') + fig.suffix + '.webp" x="0" y="0" width="400" height="887"/>';
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb + '" role="img" aria-label="患者身体図 座位 ' + (back ? '背面' : '前面') + '">' + img + artSpots + '</svg>';
 }
 
@@ -356,7 +358,8 @@ function lieArt(state, regionFor) {
     vb = '130 370 180 130';
     circle('鼠径部', 190, 430, 15, imgL, '鼠径'); circle('鼠径部', 250, 430, 15, imgR, '鼠径');
   }
-  return figSvg(back ? 'prone' : 'supine', 444, 888, vb, spots, state, regionFor, zoom, root === '頭部' ? 0.04 : 0.052, '患者身体図 臥位 ' + (back ? '背面' : '前面'));
+  const fig = fitFigure(state.figure, back ? 'prone' : 'supine', spots, vb, root);
+  return figSvg((back ? 'prone' : 'supine') + fig.suffix, 444, 888, fig.vb, fig.spots, state, regionFor, zoom, root === '頭部' ? 0.04 : 0.052, '患者身体図 臥位 ' + (back ? '背面' : '前面'));
 }
 
 // 立位：イラスト画像（stand-front / stand-back、400×887、中心線 x=200）
@@ -461,4 +464,60 @@ function standArt(state, regionFor) {
     circle('鼠径部', 166, 458, 17, imgL, '鼠径'); circle('鼠径部', 234, 458, 17, imgR, '鼠径');
   }
   return figSvg(back ? 'stand-back' : 'stand-front', 400, 887, vb, spots, state, regionFor, zoom, root === '頭部' ? 0.04 : 0.052, '患者身体図 立位 ' + (back ? '背面' : '前面'));
+}
+
+// ===== 成人女性・小児のイラスト =====
+// 成人男性の図で測ったタップ領域を、体格の違いに合わせて変換する。
+//  y   ：目印（頭頂・眼・顎・肩・乳頭・臍・ウエスト・股・膝・足首・足底など）の高さの対応（[男性, 対象]）
+//  sx  ：中心線からの横幅の倍率（[男性のy, 倍率]）
+//  arm ：上肢だけは別に、肩と手先の高さの対応と横幅の倍率で変換する
+const ARM_NAMES = new Set(['上肢', '肩関節', '上腕', '肘関節', '前腕', '手関節', '手指', '腋窩']);
+const FIGURES = {
+  female: {
+    'sit-front': { cx: [200, 200], y: [[45, 15], [138, 106], [208, 180], [250, 225], [338, 310], [462, 428], [490, 455], [600, 560], [820, 820], [860, 872]],
+      sx: [[0, 1.05], [208, 1.05], [250, 0.88], [490, 0.88], [560, 0.68], [887, 0.68]], arm: { y: [[250, 225], [640, 650]], sx: 0.9 } },
+    'sit-back': { cx: [200, 200], y: [[45, 15], [208, 185], [250, 225], [490, 455], [600, 600], [830, 850], [860, 862]],
+      sx: [[0, 1.2], [200, 1.2], [250, 0.88], [600, 0.88], [640, 0.63], [887, 0.63]], arm: { y: [[250, 225], [640, 650]], sx: 0.9 } },
+    supine: { cx: [220, 218], y: [[28, 40], [100, 103], [152, 150], [185, 180], [245, 245], [343, 335], [375, 365], [445, 440], [590, 590], [760, 765], [815, 815]],
+      sx: [[0, 0.95], [152, 0.95], [185, 0.9], [445, 0.9], [480, 0.93], [888, 0.93]], arm: { y: [[185, 180], [500, 495]], sx: 0.92 } },
+    prone: { cx: [219, 213], y: [[28, 45], [150, 150], [185, 180], [355, 365], [445, 440], [590, 590], [740, 740], [810, 810]],
+      sx: [[0, 1.1], [150, 1.1], [185, 0.9], [445, 0.9], [480, 0.93], [888, 0.93]], arm: { y: [[185, 180], [500, 495]], sx: 0.92 } },
+  },
+  child: {
+    'sit-front': { cx: [200, 201], y: [[45, 25], [138, 147], [208, 228], [250, 262], [338, 335], [490, 515], [600, 600], [820, 820], [860, 868]],
+      sx: [[0, 1.3], [208, 1.3], [250, 0.82], [490, 0.82], [560, 0.62], [887, 0.62]], arm: { y: [[250, 262], [640, 610]], sx: 0.84 } },
+    'sit-back': { cx: [200, 200], y: [[45, 25], [208, 215], [250, 255], [490, 525], [600, 610], [830, 850], [860, 862]],
+      sx: [[0, 1.3], [200, 1.3], [250, 0.82], [600, 0.82], [640, 0.5], [887, 0.5]], arm: { y: [[250, 262], [640, 610]], sx: 0.84 } },
+    supine: { cx: [220, 217], y: [[28, 72], [100, 150], [152, 205], [185, 225], [245, 270], [375, 420], [445, 470], [590, 590], [760, 690], [815, 745]],
+      sx: [[0, 1.2], [152, 1.2], [185, 0.9], [445, 0.9], [480, 0.8], [888, 0.8]], arm: { y: [[185, 225], [500, 480]], sx: 0.92 } },
+    prone: { cx: [219, 214], y: [[28, 68], [150, 205], [185, 225], [355, 420], [445, 470], [590, 590], [740, 690], [810, 745]],
+      sx: [[0, 1.2], [150, 1.2], [185, 0.9], [445, 0.9], [480, 0.8], [888, 0.8]], arm: { y: [[185, 225], [500, 480]], sx: 0.92 } },
+  },
+};
+// 折れ線の補間（範囲外は両端の区間を延長）
+function lerp(pts, v) {
+  let i = 0;
+  while (i < pts.length - 2 && v > pts[i + 1][0]) i++;
+  const [a0, b0] = pts[i], [a1, b1] = pts[i + 1];
+  return b0 + (v - a0) * (b1 - b0) / (a1 - a0);
+}
+function fitFigure(figure, key, spots, vb, root) {
+  const f = FIGURES[figure] && FIGURES[figure][key];
+  if (!f) return { spots, vb, suffix: '' };
+  const r1 = v => Math.round(v * 10) / 10;
+  const fit = (x, y, w, h, arm) => {
+    const my = arm ? v => lerp(f.arm.y, v) : v => lerp(f.y, v);
+    const sx = arm ? f.arm.sx : Math.max(0.3, lerp(f.sx, y + h / 2));
+    const y0 = my(y), y1 = my(y + h);
+    const cxNew = f.cx[1] + (x + w / 2 - f.cx[0]) * sx;
+    return { x: r1(cxNew - w * sx / 2), y: r1(y0), w: r1(w * sx), h: r1(Math.max(4, y1 - y0)) };
+  };
+  const out = spots.map(p => {
+    const b = fit(p.x, p.y, p.w, p.h, ARM_NAMES.has(p.name));
+    return { ...p, ...b, round: Math.min(p.round, b.w / 2, b.h / 2) };
+  });
+  const [vx, vy, vw, vh] = vb.split(' ').map(Number);
+  const full = vw >= 340 && vh >= 800;
+  const b = full ? { x: vx, y: vy, w: vw, h: vh } : fit(vx, vy, vw, vh, root === '上肢');
+  return { spots: out, vb: [b.x, b.y, b.w, b.h].join(' '), suffix: '-' + figure };
 }
