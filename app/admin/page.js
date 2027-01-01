@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth-context';
 import { supabase } from '../lib/supabase';
 import examNames from '../lib/exam-names.json';
 import { EXAM_CLASS, SYSTEM_BY_ID } from '../lib/physical-exam/tiers';
+import { QUICK_QUESTIONS } from '../lib/quick-questions';
 
 const ADMIN_EMAIL = 'nakamae@mub.biglobe.ne.jp';
 
@@ -47,6 +48,7 @@ export default function AdminPage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [findingStats, setFindingStats] = useState(null);
   const [findingExporting, setFindingExporting] = useState(false);
+  const [answerExporting, setAnswerExporting] = useState(false);
 
   const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '', important: false });
   const [postingAnnounce, setPostingAnnounce] = useState(false);
@@ -256,6 +258,50 @@ export default function AdminPage() {
       alert(e?.message || '出力に失敗しました');
     }
     setFindingExporting(false);
+  };
+  // 基本の問診（定型質問）の登録済みの答えをExcel用CSVで出力
+  const exportAnswersCsv = async () => {
+    setAnswerExporting(true);
+    try {
+      const rows = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from('case_interview_answers').select('*').order('id').range(from, from + 999);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      const { data: caseRows, error } = await supabase.from('cases').select('id, case_number, title, answer_diagnosis, history');
+      if (error) throw error;
+      const caseMap = Object.fromEntries((caseRows || []).map(c => [c.id, c]));
+      const order = new Map(QUICK_QUESTIONS.map(([key], i) => [key, i]));
+      const qMap = new Map(QUICK_QUESTIONS.map(([key, label, text]) => [key, { label, text }]));
+      const header = ['症例番号', '症例タイトル', '診断', '項目', '質問', '登録済みの答え', '答える人', '根拠', '確認状態', '症例の現病歴（原文）', '行ID'];
+      const sorted = [...rows].sort((a, b) =>
+        (Number(caseMap[a.case_id]?.case_number) || 0) - (Number(caseMap[b.case_id]?.case_number) || 0)
+        || (order.get(a.question_key) ?? 99) - (order.get(b.question_key) ?? 99));
+      const lines = sorted.map(r => {
+        const c = caseMap[r.case_id] || {};
+        return [
+          c.case_number || '', c.title || '', c.answer_diagnosis || '',
+          qMap.get(r.question_key)?.label || r.question_key, qMap.get(r.question_key)?.text || '',
+          r.answer_text || '', { patient: '本人', family: '家族' }[r.speaker] || r.speaker,
+          { case_text: '症例記載', neutral: '記載なし（無難な答え）' }[r.basis] || r.basis,
+          { approved: '許可', pending: '未確認', rejected: '却下' }[r.review_status] || r.review_status,
+          c.history || '', r.id,
+        ];
+      });
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + [header, ...lines].map(l => l.map(esc).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `問診の答え一覧_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e?.message || '出力に失敗しました');
+    }
+    setAnswerExporting(false);
   };
   const fetchAll = async () => {
     setLoadingData(true);
@@ -1054,6 +1100,14 @@ export default function AdminPage() {
               className="bg-emerald-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-emerald-700 disabled:opacity-40 transition">
               {findingExporting ? '出力中...' : '📥 Excel用CSVをダウンロード'}
             </button>
+            <div className="pt-4 border-t border-gray-200">
+              <h3 className="font-bold text-gray-700 mb-1">💬 基本の問診（定型質問）の答え</h3>
+              <p className="text-sm text-gray-500 mb-3">定型質問12個に対して症例ごとに登録してある答えの一覧です。定型質問だけを送ったときは、AIを使わずにこの答えを返します。</p>
+              <button onClick={exportAnswersCsv} disabled={answerExporting}
+                className="bg-indigo-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-indigo-700 disabled:opacity-40 transition">
+                {answerExporting ? '出力中...' : '📥 問診の答えのCSVをダウンロード'}
+              </button>
+            </div>
           </div>
         )}
 
