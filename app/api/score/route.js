@@ -27,7 +27,9 @@ export async function POST(req) {
                 }
 
                 try {
-                                    const { prompt } = await req.json();
+                                    const { prompt, kind } = await req.json();
+                                    // 利用量の内訳を見るための呼び出しの種類（ログ用。英小文字と_のみ）
+                                    const callKind = /^[a-z_]{1,40}$/.test(kind || '') ? kind : 'unknown';
 
                     const client = new Anthropic({
                                             apiKey: process.env.ANTHROPIC_API_KEY,
@@ -48,6 +50,7 @@ export async function POST(req) {
                     const text = textBlock?.text || '';
 
                     console.error('score diag:', JSON.stringify({
+                                    kind: callKind,
                                     stop_reason: message.stop_reason,
                                     stop_details: message.stop_details,
                                     content_types: (message.content || []).map(b => b.type),
