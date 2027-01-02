@@ -231,11 +231,25 @@ const OVERVIEW = {
     ['頸部', 214, 190, 64, 46, 'N'], ['頭部', 92, 56, 168, 172, 'N'],
   ] },
 };
+// 成人女性・小児のイラストがある体位（砕石位は成人男性の図を使う）と、体格に合わせたタップ領域の上書き
+const OVERVIEW_FIGURES = new Set(['SEMI', 'LLD', 'RLD', 'HEADHANG', 'LEAN']);
+const OVERVIEW_FIX = {
+  child: {
+    SEMI: { '腹部': [300, 175, 80, 55], '骨盤・会陰': [350, 232, 120, 62], '下肢': [470, 225, 270, 80] },
+    RLD: { '胸部': [222, 68, 140, 92] },
+    LEAN: { '頭部': [85, 50, 190, 205], '頸部': [225, 226, 60, 30], '胸部': [214, 256, 96, 136] },
+  },
+};
 function overviewArt(state, regionFor) {
   const o = OVERVIEW[state.pose];
   const { spots, hot } = spotKit();
-  o.spots.forEach(([n, x, y, w, h, side]) => hot(n, x, y, w, h, side, '', 14));
-  return figSvg(o.file, o.w, o.h, o.vb, spots, state, regionFor, false, 0.05, '患者身体図 ' + state.pose);
+  const fig = (state.figure === 'female' || state.figure === 'child') && OVERVIEW_FIGURES.has(state.pose) ? state.figure : null;
+  const fix = (fig && OVERVIEW_FIX[fig] && OVERVIEW_FIX[fig][state.pose]) || {};
+  o.spots.forEach(([n, x, y, w, h, side]) => {
+    const [fx, fy, fw, fh] = fix[n] || [x, y, w, h];
+    hot(n, fx, fy, fw, fh, side, '', 14);
+  });
+  return figSvg(o.file + (fig ? '-' + fig : ''), o.w, o.h, o.vb, spots, state, regionFor, false, 0.05, '患者身体図 ' + state.pose);
 }
 
 // 臥位の基準図：前面＝仰臥位のイラスト、背面＝腹臥位のイラスト（どちらも 444×888、中心線 x=220）
