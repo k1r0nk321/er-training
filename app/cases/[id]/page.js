@@ -1125,6 +1125,7 @@ ${finalDiagnosis}
               <h3 className="font-bold text-indigo-700 mb-1">Step 3：精査・検査 → 最終診断</h3>
               <p className="text-xs text-indigo-600">必要な検査を選択して「検査を実施する」を押すと結果を表示します。結果確認後に最終診断を入力してください。</p>
               <p className="text-xs font-bold text-indigo-800 mt-1.5">診断と鑑別に必要な検査を選ぶようにお願いします。過剰な検査は採点に影響します。</p>
+              <p className="text-xs font-bold text-indigo-800 mt-1">診断確定に重要な特殊な検査は、自由コメント欄で指示してください。</p>
             </div>
             {validDifferentials.length > 0 && (
               <div className="bg-white rounded-xl shadow-sm p-3">
@@ -1162,12 +1163,12 @@ ${finalDiagnosis}
                 </div>
               ))}
               <div className="mt-2">
-                <p className="text-xs font-bold text-gray-500 mb-2 pb-1 border-b border-gray-100">その他</p>
+                <p className="text-xs font-bold text-gray-500 mb-2 pb-1 border-b border-gray-100">その他（自由コメント欄）</p>
                 <input
                   type="text"
                   value={otherExam}
                   onChange={e => { setOtherExam(e.target.value); setExamDone(false); }}
-                  placeholder="その他の検査・コンサルト・処置を入力"
+                  placeholder="自由コメント欄：特殊な検査（例：トロポニン、自己抗体）・コンサルト・処置を入力"
                   className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
                 />
               </div>
