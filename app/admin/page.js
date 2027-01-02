@@ -51,6 +51,7 @@ export default function AdminPage() {
   const [findingExporting, setFindingExporting] = useState(false);
   const [answerExporting, setAnswerExporting] = useState(false);
   const [testExporting, setTestExporting] = useState(false);
+  const [guideExporting, setGuideExporting] = useState(false);
 
   const [newAnnouncement, setNewAnnouncement] = useState({ title: '', body: '', important: false });
   const [postingAnnounce, setPostingAnnounce] = useState(false);
@@ -347,6 +348,35 @@ export default function AdminPage() {
       alert(e?.message || '出力に失敗しました');
     }
     setTestExporting(false);
+  };
+  // 登録済みのヒント・Teaching Point をExcel用CSVで出力
+  const exportGuidesCsv = async () => {
+    setGuideExporting(true);
+    try {
+      const { data: rows, error: e1 } = await supabase.from('case_guides').select('*');
+      if (e1) throw e1;
+      const { data: caseRows, error } = await supabase.from('cases').select('id, case_number, title, answer_diagnosis');
+      if (error) throw error;
+      const caseMap = Object.fromEntries((caseRows || []).map(c => [c.id, c]));
+      const header = ['症例番号', '症例タイトル', '診断', '問診・診察のヒント', '鑑別診断のヒント', 'Teaching Point', '確認状態'];
+      const sorted = [...(rows || [])].sort((a, b) => (Number(caseMap[a.case_id]?.case_number) || 0) - (Number(caseMap[b.case_id]?.case_number) || 0));
+      const lines = sorted.map(r => {
+        const c = caseMap[r.case_id] || {};
+        return [c.case_number || '', c.title || '', c.answer_diagnosis || '', r.interview_hint || '', r.differential_hint || '', r.teaching_point || '',
+          { approved: '許可', pending: '未確認', rejected: '却下' }[r.review_status] || r.review_status];
+      });
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + [header, ...lines].map(l => l.map(esc).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ヒントと解説一覧_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e?.message || '出力に失敗しました');
+    }
+    setGuideExporting(false);
   };
   const fetchAll = async () => {
     setLoadingData(true);
@@ -1159,6 +1189,14 @@ export default function AdminPage() {
               <button onClick={exportTestsCsv} disabled={testExporting}
                 className="bg-sky-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-sky-700 disabled:opacity-40 transition">
                 {testExporting ? '出力中...' : '📥 検査結果のCSVをダウンロード'}
+              </button>
+            </div>
+            <div className="pt-4 border-t border-gray-200">
+              <h3 className="font-bold text-gray-700 mb-1">💡 ヒントと解説（Teaching Point）</h3>
+              <p className="text-sm text-gray-500 mb-3">症例ごとに登録してある、問診・診察のヒント、鑑別診断のヒント、採点結果の解説の一覧です。登録済みのものは、AIを使わずに表示します。</p>
+              <button onClick={exportGuidesCsv} disabled={guideExporting}
+                className="bg-amber-600 text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-amber-700 disabled:opacity-40 transition">
+                {guideExporting ? '出力中...' : '📥 ヒントと解説のCSVをダウンロード'}
               </button>
             </div>
           </div>

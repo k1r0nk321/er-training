@@ -221,7 +221,7 @@ ${quickBlock}【ルール】
 ${conversationHistory}
 研修医の最新の質問/指示に対して患者/家族として返答してください：`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'interview' });
       const data = await response.json();
       setMessages(prev => [...prev, { role: 'patient', text: data.text || data.content || '（回答を取得できませんでした）' }]);
     } catch {
@@ -245,7 +245,7 @@ ${conversationHistory}
 2. まだ聞けていない重要な点（もしあれば）
 ※検査・処置・診断についてのアドバイスや次のステップの提案は一切しないこと。`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'interview_coaching' });
       const data = await response.json();
       setInterviewCoaching(data.text || data.content || '');
     } catch {
@@ -253,11 +253,27 @@ ${conversationHistory}
     }
     setCoachingLoading(false);
   };
+  // ===== 登録済みのヒント・Teaching Point を取得（なければ null。AIは使わない） =====
+  const fetchGuide = async (kind) => {
+    try {
+      const res = await authedFetch('/api/guide', { caseId, kind });
+      const data = await res.json();
+      return res.ok && data.text ? data.text : null;
+    } catch {
+      return null;
+    }
+  };
   // ===== 問診ヒント =====
   const handleGetInterviewHint = async () => {
     setInterviewHintLoading(true);
     setShowInterviewHint(true);
     setInterviewHint('');
+    const registeredHint = await fetchGuide('interview_hint');
+    if (registeredHint) {
+      setInterviewHint(registeredHint);
+      setInterviewHintLoading(false);
+      return;
+    }
     const prompt = `救急・ER専門の指導医として、研修医がこれから問診・身体診察を行う際のヒントを提供してください。
 【症例】タイトル：${caseData.title}
 主訴：${caseData.chief_complaint || ''}
@@ -269,7 +285,7 @@ ${conversationHistory}
 - 100字以内でコンパクトに
 - 具体的な検査・治療には触れないこと`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'interview_hint' });
       const data = await response.json();
       setInterviewHint(data.text || data.content || '');
     } catch {
@@ -282,6 +298,12 @@ ${conversationHistory}
     setDifferentialHintLoading(true);
     setShowDifferentialHint(true);
     setDifferentialHint('');
+    const registeredHint = await fetchGuide('differential_hint');
+    if (registeredHint) {
+      setDifferentialHint(registeredHint);
+      setDifferentialHintLoading(false);
+      return;
+    }
     const prompt = `救急・ER専門の指導医として、研修医が鑑別診断を考える際のヒントを提供してください。
 【症例】タイトル：${caseData.title}
 主訴：${caseData.chief_complaint || ''}
@@ -295,7 +317,7 @@ ${conversationHistory}
 - 「must not miss」の観点は臓器カテゴリ・病態カテゴリのみで表現すること（例：「循環器系の緊急性」「神経系への波及」）
 - 100字以内でコンパクトに`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'differential_hint' });
       const data = await response.json();
       setDifferentialHint(data.text || data.content || '');
     } catch {
@@ -398,7 +420,7 @@ ${PCT_RULE}
 }
 注意：値の中に改行・ダブルクォート・バックスラッシュを含めないこと。血液ガスは「pH 7.32、PaO2 58mmHg、PaCO2 52mmHg、HCO3 24mEq/L、BE -2」のように1行で記載すること。`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'tests' });
       const data = await response.json();
       const raw = (data.text || data.content || '').replace(/```json|```/g, '').trim();
       let parsed = { results: {} };
@@ -437,7 +459,7 @@ ${resultSummary || '（なし）'}
 2. 選択しておくべきだった検査（もしあれば）
 ※次に何をすべきか・診断名・治療方針についてのアドバイスは一切しないこと。`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'workup_coaching' });
       const data = await response.json();
       setWorkupCoaching(data.text || data.content || '');
     } catch {
@@ -459,7 +481,7 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
 - 見落としていると思われる重要な鑑別（もしあれば1〜2つ）
 ※次のステップで何をすべきかのアドバイスや、検査・処置の提案は一切しないこと。`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'differential_feedback' });
       const data = await response.json();
       setAiAnalysis(data.text || data.content || '');
       setAnalysisDone(true);
@@ -504,13 +526,17 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
 - この取得状況は別枠（${KEY_FINDING_POINTS}点満点）で機械的に採点済みである。そのため breakdown の interview は「問診の質と、診察の選び方の妥当性」だけを${interviewMax}点満点で採点し、${interviewMax}点を超える値にしないこと。score は breakdown の合計とすること
 - 取得できなかった所見があれば、interview_feedback か improvement で、どの診察をすれば得られたかに触れること
 ` : '';
+    // 解説（Teaching Point）は、症例に登録済みならそれを表示し、AIには書かせない
+    const registeredTeaching = await fetchGuide('teaching_point');
+    const teachingSpec = registeredTeaching
+      ? ''
+      : `【Teaching Point】\n本症例で研修医が理解できていなかった点・間違えた点を中心に、以下の3点を詳細に解説してください（各100〜150字）。なお、一般的でない医学略語を使う場合は必ず英語のフルスペルと日本語訳を括弧内に記載してください（例：DVT（Deep Vein Thrombosis：深部静脈血栓症））：\n①診断の核心：この疾患を診断するうえで最も重要な思考プロセスや見落としがちな点\n②検査・問診の要点：適切な問診・検査選択のポイントと、研修医が不足していた観点\n③臨床的知識：治療方針・診断基準・類似疾患との鑑別など、この症例で知っておくべき実践的知識`;
     const prompt = `救急・ERの指導医として研修医の症例対応を100点満点で採点してください。
 【重要な採点方針】
 - 評価対象は「問診・身体診察・検査選択・鑑別診断・最終診断」の過程のみです
 - 治療方針・治療薬・診断基準（スコアリングシステム等）への言及は採点対象外です
-- 治療や診断基準については、採点後のteaching_pointで「知識として」補足してください
-- 減点は問診・検査選択・鑑別・最終診断の質にのみ基づいてください
-- 【検査選択（workup）の評価】診断と鑑別に必要な検査を過不足なく選べているかで評価する。必要な検査が抜けている場合だけでなく、診断・鑑別に寄与しない検査を多数選んでいる場合（網羅的にすべて選ぶなど）も、過剰な検査として workup を減点し、workup_feedback でどの検査が不要だったかに触れること
+${registeredTeaching ? '' : '- 治療や診断基準については、採点後のteaching_pointで「知識として」補足してください\n'}- 減点は問診・検査選択・鑑別・最終診断の質にのみ基づいてください
+${registeredTeaching ? '- teaching_point（解説）は別途用意済みである。teaching_point には空文字を返し、解説を書かないこと\n' : ''}- 【検査選択（workup）の評価】診断と鑑別に必要な検査を過不足なく選べているかで評価する。必要な検査が抜けている場合だけでなく、診断・鑑別に寄与しない検査を多数選んでいる場合（網羅的にすべて選ぶなど）も、過剰な検査として workup を減点し、workup_feedback でどの検査が不要だったかに触れること
 - 【ステップ境界の厳守（最重要）】各判断は「そのステップまでに得られた情報のみ」で妥当性を評価すること。後のステップで判明した情報を根拠に前段の判断を批判・減点してはならない。具体的には、Step1の判断はStep1情報のみで、Step2の問診・鑑別はStep1＋Step2情報のみで評価する。Step3の検査結果（採血・心電図・画像・心エコー・造影CT・培養など）を用いてStep2までの鑑別診断や問診を評価・批判することは絶対に禁止する。検査結果を使ってよいのは最終診断(final_diagnosis)の評価のみである
 - 【Step1提示情報は確認済みとして扱う】Step1（症例確認フェーズ）で研修医に提示された情報（主訴・現病歴・既往歴・バイタルサイン・背景情報）は、研修医がすでに確認済みとして扱うこと。Step2の問診でこれらを再確認しなかったことを減点してはならない。Step2では「Step1で得られなかった追加情報」を引き出す質問・診察を評価する
 【鑑別診断の評価方針（最重要）】
@@ -546,10 +572,10 @@ ${finalDiagnosis}
   "workup_feedback": "検査選択の適切さ1〜2文",
   "good_points": "よかった点1〜2文",
   "improvement": "診断過程における改善点1〜2文（Step2までの情報のみに基づく。検査結果を根拠に鑑別が不十分だったと述べる批判は禁止）",
-  "teaching_point": "【Teaching Point】\n本症例で研修医が理解できていなかった点・間違えた点を中心に、以下の3点を詳細に解説してください（各100〜150字）。なお、一般的でない医学略語を使う場合は必ず英語のフルスペルと日本語訳を括弧内に記載してください（例：DVT（Deep Vein Thrombosis：深部静脈血栓症））：\n①診断の核心：この疾患を診断するうえで最も重要な思考プロセスや見落としがちな点\n②検査・問診の要点：適切な問診・検査選択のポイントと、研修医が不足していた観点\n③臨床的知識：治療方針・診断基準・類似疾患との鑑別など、この症例で知っておくべき実践的知識"
+  "teaching_point": "${teachingSpec}"
 }`;
     try {
-      const response = await authedFetch('/api/score', { prompt });
+      const response = await authedFetch('/api/score', { prompt, kind: 'scoring' });
       const data = await response.json();
       if (!response.ok || data.error) {
         throw new Error(data.error || `採点に失敗しました（status ${response.status}）`);
@@ -564,6 +590,7 @@ ${finalDiagnosis}
           .reduce((sum, k) => sum + (Number(b[k]) || 0), 0);
         parsed.key_findings = { ...keyReview, points: keyPoints, max: KEY_FINDING_POINTS };
       }
+      if (registeredTeaching) parsed.teaching_point = registeredTeaching;
       parsed.passed = (parsed.score >= 80);
       setScoreResult(parsed);
       setPhase('result');
