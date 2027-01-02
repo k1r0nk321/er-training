@@ -510,6 +510,7 @@ ${differentials.filter(d => d.trim()).map((d, i) => `${i + 1}. ${d}`).join('\n')
 - 治療方針・治療薬・診断基準（スコアリングシステム等）への言及は採点対象外です
 - 治療や診断基準については、採点後のteaching_pointで「知識として」補足してください
 - 減点は問診・検査選択・鑑別・最終診断の質にのみ基づいてください
+- 【検査選択（workup）の評価】診断と鑑別に必要な検査を過不足なく選べているかで評価する。必要な検査が抜けている場合だけでなく、診断・鑑別に寄与しない検査を多数選んでいる場合（網羅的にすべて選ぶなど）も、過剰な検査として workup を減点し、workup_feedback でどの検査が不要だったかに触れること
 - 【ステップ境界の厳守（最重要）】各判断は「そのステップまでに得られた情報のみ」で妥当性を評価すること。後のステップで判明した情報を根拠に前段の判断を批判・減点してはならない。具体的には、Step1の判断はStep1情報のみで、Step2の問診・鑑別はStep1＋Step2情報のみで評価する。Step3の検査結果（採血・心電図・画像・心エコー・造影CT・培養など）を用いてStep2までの鑑別診断や問診を評価・批判することは絶対に禁止する。検査結果を使ってよいのは最終診断(final_diagnosis)の評価のみである
 - 【Step1提示情報は確認済みとして扱う】Step1（症例確認フェーズ）で研修医に提示された情報（主訴・現病歴・既往歴・バイタルサイン・背景情報）は、研修医がすでに確認済みとして扱うこと。Step2の問診でこれらを再確認しなかったことを減点してはならない。Step2では「Step1で得られなかった追加情報」を引き出す質問・診察を評価する
 【鑑別診断の評価方針（最重要）】
@@ -1123,6 +1124,8 @@ ${finalDiagnosis}
             <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-4">
               <h3 className="font-bold text-indigo-700 mb-1">Step 3：精査・検査 → 最終診断</h3>
               <p className="text-xs text-indigo-600">必要な検査を選択して「検査を実施する」を押すと結果を表示します。結果確認後に最終診断を入力してください。</p>
+              <p className="text-xs font-bold text-indigo-800 mt-1.5">診断と鑑別に必要な検査を選ぶようにお願いします。過剰な検査は採点に影響します。</p>
+              <p className="text-xs font-bold text-indigo-800 mt-1">診断確定に重要な特殊な検査は、自由コメント欄で指示してください。</p>
             </div>
             {validDifferentials.length > 0 && (
               <div className="bg-white rounded-xl shadow-sm p-3">
@@ -1160,12 +1163,12 @@ ${finalDiagnosis}
                 </div>
               ))}
               <div className="mt-2">
-                <p className="text-xs font-bold text-gray-500 mb-2 pb-1 border-b border-gray-100">その他</p>
+                <p className="text-xs font-bold text-gray-500 mb-2 pb-1 border-b border-gray-100">その他（自由コメント欄）</p>
                 <input
                   type="text"
                   value={otherExam}
                   onChange={e => { setOtherExam(e.target.value); setExamDone(false); }}
-                  placeholder="その他の検査・コンサルト・処置を入力"
+                  placeholder="自由コメント欄：特殊な検査（例：トロポニン、自己抗体）・コンサルト・処置を入力"
                   className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
                 />
               </div>
