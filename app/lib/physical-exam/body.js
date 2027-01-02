@@ -231,7 +231,7 @@ const OVERVIEW = {
     ['頸部', 214, 190, 64, 46, 'N'], ['頭部', 92, 56, 168, 172, 'N'],
   ] },
 };
-// 成人女性・小児のイラストがある体位（砕石位は成人男性の図を使う）と、体格に合わせたタップ領域の上書き
+// 成人女性・小児のイラストがある体位（砕石位は成人女性のみ。小児は成人男性の図を使う）と、体格に合わせたタップ領域の上書き
 const OVERVIEW_FIGURES = new Set(['SEMI', 'LLD', 'RLD', 'HEADHANG', 'LEAN']);
 const OVERVIEW_FIX = {
   child: {
@@ -243,7 +243,8 @@ const OVERVIEW_FIX = {
 function overviewArt(state, regionFor) {
   const o = OVERVIEW[state.pose];
   const { spots, hot } = spotKit();
-  const fig = (state.figure === 'female' || state.figure === 'child') && OVERVIEW_FIGURES.has(state.pose) ? state.figure : null;
+  const fig = ((state.figure === 'female' || state.figure === 'child') && OVERVIEW_FIGURES.has(state.pose))
+    || (state.figure === 'female' && state.pose === 'LITH') ? state.figure : null;
   const fix = (fig && OVERVIEW_FIX[fig] && OVERVIEW_FIX[fig][state.pose]) || {};
   o.spots.forEach(([n, x, y, w, h, side]) => {
     const [fx, fy, fw, fh] = fix[n] || [x, y, w, h];
